@@ -80,6 +80,7 @@ FILE *fparam1, *fparam2, *fparam3, *flayersf, *flayers;
 // Timer
 
 time_t timer;
+char *seed_env = NULL; // C_SEED: fixed seed per tile, unset keeps time(NULL)
 
 
 // Variable lists
@@ -453,6 +454,9 @@ int main ( int argc, char *argv[] ) {
 
     G_init_tempfile(); // initializing generation of temporary files
     timer=time(NULL);
+    seed_env=getenv("C_SEED"); // C_SEED: fixed seed per tile (seed + tile id); unset keeps time(NULL)
+    if ( seed_env != NULL ) timer=atoi(seed_env)+xint;
+    if ( seed_env != NULL ) fprintf(stderr, "r.slope.stability.main: tile %i: C_SEED=%s\n", xint, seed_env);
     srand ( timer ); // seed for random numbers
 
 
