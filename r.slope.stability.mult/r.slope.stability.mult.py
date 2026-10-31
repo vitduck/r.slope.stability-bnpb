@@ -36,6 +36,8 @@
 
 import grass.script as grass  # importing libraries
 import os
+import shutil
+import subprocess
 
 
 def main():
@@ -58,9 +60,19 @@ def main():
     print("Executing slope stability model.")
     print()
 
-    grass.run_command(
-        "r.slope.stability.main"
-    )  # executing r.slope.stability
+    # profiling hook: tiles listed in PROF_TILE run the kernel under PROF_CMD ({jid} = tile number); unset: original call
+    prof_tile = os.environ.get("PROF_TILE", "").split(",")
+    prof_cmd = os.environ.get("PROF_CMD")
+
+    if prof_cmd and jid in prof_tile:
+        subprocess.call(
+            prof_cmd.replace("{jid}", jid).split()
+            + [shutil.which("r.slope.stability.main")]
+        )  # executing r.slope.stability under profiler
+    else:
+        grass.run_command(
+            "r.slope.stability.main"
+        )  # executing r.slope.stability
 
     print()
     print("Completed.")
