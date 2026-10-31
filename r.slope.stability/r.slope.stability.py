@@ -1430,6 +1430,7 @@ unset GRASS_BATCH_JOB"""
             # Executing batch processing
 
             start_batch = time.time()  # storing time (start of multi-core processing)
+            comptime_setup = start_batch - start  # storing time for tile setup in seconds
 
             neff = min(ncores, ntiles)
             threadList = list(range(1, neff + 1))
@@ -3287,11 +3288,13 @@ unset GRASS_BATCH_JOB"""
     if not vonly:  # if mode does not only include confirmation and visualization:
         if not mflag:
             comptime_batch = 0
+            comptime_setup = 0
         timefile = open(
             pf + "_results/" + pf + "_files/" + pf + "_time.txt", "w"
         )  # opening time file for writing
         print(
-            "%s\t%.5f\t%.5f" % (pf, comptime, comptime_batch), file=timefile
+            "%s\t%.5f\t%.5f\t%.5f" % (pf, comptime, comptime_batch, comptime_setup),
+            file=timefile,
         )  # writing computing time to file
         timefile.close()  # closing time file
 
