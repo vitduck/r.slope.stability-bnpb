@@ -469,6 +469,50 @@ def process_data(threadName, q):
             queueLock.release()
 
 
+# Function for the chained fold of tile results
+
+
+def ChainedFold(pf, ntiles):
+    # same rules and tile order as the tile loop, chained in one r.mapcalc run
+    fos = ["f0=9999"]
+    pfail = ["p0=-9999"]
+    stdev = ["f0=9999", "s0=-9999"]
+    depth = ["f0=9999", "d0=-9999"]
+    for jid in range(1, ntiles + 1):
+        j = str(jid)
+        k = str(jid - 1)
+        fj = 'f%s=if(isnull("r_fos%s")==1,f%s,if("r_fos%s">f%s,f%s,"r_fos%s"))' % (
+            j, j, k, j, k, k, j)
+        fos.append(fj)
+        stdev.append(fj)
+        depth.append(fj)
+        pfail.append(
+            'p%s=if(isnull("r_pfail%s")==1,p%s,if("r_pfail%s"<p%s,p%s,"r_pfail%s"))'
+            % (j, j, k, j, k, k, j)
+        )
+        stdev.append(
+            's%s=if(isnull("r_fos_stdev%s")==1,s%s,if("r_fos%s">f%s,s%s,"r_fos_stdev%s"))'
+            % (j, j, k, j, j, k, j)
+        )
+        depth.append(
+            'd%s=if(isnull("r_ddepth%s")==1,d%s,if("r_fos%s">f%s,d%s,"r_ddepth%s"))'
+            % (j, j, k, j, j, k, j)
+        )
+    n = str(ntiles)
+    lines = [
+        '"%s_fos"=eval(%s,f%s)' % (pf, ",".join(fos), n),
+        '"%s_pfail"=eval(%s,p%s)' % (pf, ",".join(pfail), n),
+        '"%s_fos_stdev"=eval(%s,s%s)' % (pf, ",".join(stdev), n),
+        '"%s_depth"=eval(%s,d%s)' % (pf, ",".join(depth), n),
+    ]
+    exprfile = open("TEMP/rtemp0/chained.txt", "w")
+    exprfile.write("\n".join(lines) + "\n")
+    exprfile.close()
+    grass.run_command(
+        "r.mapcalc", file="TEMP/rtemp0/chained.txt", overwrite=True, quiet=True
+    )  # all four result maps in one run
+
+
 # Calling main function
 
 
@@ -1580,13 +1624,19 @@ unset GRASS_BATCH_JOB"""
                 "g.region", n=n0, s=s0, w=w0, e=e0, quiet=True
             )  # restoring original extent
 
+            # Chained fold: PY_MERGE_CHAIN=1 replaces the tile loop by one r.mapcalc run
+
+            chained = os.environ.get("PY_MERGE_CHAIN") == "1"
+            if newmark or aflag or not pflag or not (iflag or not (elldens == "0")):
+                chained = False  # modes not covered by the chained fold
+
             # Initializing result maps
 
             if not zflag:  # if mode is not test mode:
 
-                if iflag or not (
+                if not chained and (iflag or not (
                     elldens == "0"
-                ):  # for ellipsoid modes with more than one ellipsoid or infinite slope stability mode:
+                )):  # for ellipsoid modes with more than one ellipsoid or infinite slope stability mode:
                     grass.mapcalc('"%s_fos"=9999' % pf, overwrite=True, quiet=True)
                     # if pseudostatic: grass.mapcalc('"%s_fos_pseudo"=9999' %pf, overwrite=True, quiet=True)
                     if newmark:
@@ -1615,7 +1665,8 @@ unset GRASS_BATCH_JOB"""
                     grass.mapcalc('"%s_wcrit"=-9999' % pf, overwrite=True, quiet=True)
                     grass.mapcalc('"%s_zbcrit"=-9999' % pf, overwrite=True, quiet=True)
 
-                grass.mapcalc('"%s_depth"=-9999' % pf, overwrite=True, quiet=True)
+                if not chained:
+                    grass.mapcalc('"%s_depth"=-9999' % pf, overwrite=True, quiet=True)
                 if (
                     lflag and not (elldens == "0") and aflag
                 ):  # for layer mode with more than one ellipsoid:
@@ -1623,7 +1674,11 @@ unset GRASS_BATCH_JOB"""
 
                 # Superimposing results from all tiles
 
-                for jid in range(1, ntiles + 1):  # loop over all tiles:
+                foldlist = range(1, ntiles + 1)
+                if chained:
+                    ChainedFold(pf, ntiles)
+                    foldlist = []  # tile loop replaced by the chained fold
+                for jid in foldlist:  # loop over all tiles:
 
                     if iflag or not (elldens == "0"):
                         # for ellipsoid modes with more than one ellipsoid or infinite slope stability mode:
