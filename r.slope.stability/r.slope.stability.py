@@ -399,8 +399,8 @@ mapsetpath = (
     ambvars.GISDBASE + "/" + ambvars.LOCATION_NAME + "/" + ambvars.MAPSET
 )  # path to grass mapset directory
 temppath = "TEMP/rtemp"  # path to temporary directory
-scriptpath = "$HOME/.grass7/addons/etc/r.slope.stability.rcode"  # path to R scripts
-scriptpath2 = "$HOME/.grass7/addons/scripts"  # path to r.slope.stability.mult
+scriptpath = "$GRASS_ADDON_BASE/etc/r.slope.stability.rcode"  # path to R scripts
+scriptpath2 = "$GRASS_ADDON_BASE/scripts"  # path to r.slope.stability.mult
 
 
 # Function for paths
