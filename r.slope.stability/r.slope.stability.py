@@ -2250,6 +2250,14 @@ unset GRASS_BATCH_JOB"""
 
             documentation.close()  # closing documentation file
 
+    rprocs = []  # parallel map plot processes
+
+    def rplot(cmd, shell):  # map plot, in parallel if R_PLOT_PAR=1
+        if os.environ.get("R_PLOT_PAR") == "1":
+            rprocs.append(subprocess.Popen(cmd, shell=shell))
+        else:
+            subprocess.call(cmd, shell=shell)
+
     # confirmation and visualization
 
     if vflag:
@@ -2660,7 +2668,7 @@ unset GRASS_BATCH_JOB"""
             else:
                 pflagi = 0
 
-            subprocess.call(
+            rplot(
                 "Rscript %s/r.slope.stability.map.R %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s"
                 % (
                     scriptpath,
@@ -2690,7 +2698,7 @@ unset GRASS_BATCH_JOB"""
             )  # overview maps with hillshade
 
             if adm:
-                subprocess.call(
+                rplot(
                     "Rscript %s/r.slope.stability.map.R %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s"
                     % (
                         scriptpath,
@@ -2719,7 +2727,7 @@ unset GRASS_BATCH_JOB"""
                     shell=True,
                 )  # detail maps with hillshade
 
-            subprocess.call(
+            rplot(
                 "Rscript %s/r.slope.stability.map.R %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s"
                 % (
                     scriptpath,
@@ -2749,7 +2757,7 @@ unset GRASS_BATCH_JOB"""
             )  # overview maps without hillshade
 
             if adm:
-                subprocess.call(
+                rplot(
                     "Rscript %s/r.slope.stability.map.R %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s"
                     % (
                         scriptpath,
@@ -3270,6 +3278,9 @@ unset GRASS_BATCH_JOB"""
                 % (scriptpath, "TEMP/rtemp0", pf, pflag2),
                 shell=True,
             )  # regression and scatterplot
+
+    for p in rprocs:  # waiting for parallel map plots
+        p.wait()
 
     # Writing computing time to file
 
