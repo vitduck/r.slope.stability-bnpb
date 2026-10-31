@@ -62,6 +62,8 @@ SEGMENT seg_soilclass, seg_elev, seg_pga, seg_distance, seg_newmarkref, seg_gwde
 
 int KARR = 0; // C_INPUT_ARRAYS: 0 = segment reads (original), 1 = array reads
 char *karr_env = NULL;
+int KOUT = 0; // C_OUTPUT_ARRAYS: 0 = segment files (original), 1 = arrays
+char *kout_env = NULL;
 
 
 // Control and input variables
@@ -336,6 +338,37 @@ void fill_i ( SEGMENT *gseg, int **garr ) { // copying an integer input raster i
             }
         }
     }
+    return;
+}
+
+float out_get ( SEGMENT *gseg, float **garr, int gx, int gy ) { // reading one cell of an output raster (C_OUTPUT_ARRAYS)
+
+    float gv;
+
+    if ( KOUT == 1 ) return garr[gx][gy];
+    Segment_get( gseg, &gv, gx, gy );
+    return gv;
+}
+
+void out_put ( SEGMENT *gseg, float **garr, int gx, int gy, float gv ) { // writing one cell of an output raster (C_OUTPUT_ARRAYS)
+
+    if ( KOUT == 1 ) garr[gx][gy] = gv;
+    else Segment_put( gseg, &gv, gx, gy );
+    return;
+}
+
+void unfill_f ( SEGMENT *gseg, float **garr ) { // copying an array back into a float raster segment file, segment by segment
+
+    int gbx, gby, gx, gy;
+
+    for ( gbx = 0; gbx < m; gbx += nsegrc ) {
+        for ( gby = 0; gby < n; gby += nsegrc ) {
+            for ( gx = gbx; gx < gbx + nsegrc && gx < m; gx++ ) {
+                for ( gy = gby; gy < gby + nsegrc && gy < n; gy++ ) Segment_put( gseg, &garr[gx][gy], gx, gy );
+            }
+        }
+    }
+    Segment_flush( gseg );
     return;
 }
 
@@ -841,6 +874,7 @@ int main ( int argc, char *argv[] ) {
 
     int **a_soilclass = NULL; // input rasters as arrays (C_INPUT_ARRAYS)
     float **a_elev = NULL, **a_gwdepth = NULL, **a_depth[nly+1];
+    float **a_fos_min = NULL, **a_pfail = NULL, **a_fos_stdev = NULL, **a_depthfail_deep = NULL, **a_fos_deep = NULL; // output rasters as arrays (C_OUTPUT_ARRAYS)
 
 
 // Preparing segment files for input rasters and preprocessing
@@ -1355,6 +1389,27 @@ int main ( int argc, char *argv[] ) {
             }
         }
         fprintf( stderr, "r.slope.stability.main: tile %i: C_INPUT_ARRAYS=%s\n", xint, karr_env );
+    }
+
+// Copying the output rasters with their start values into arrays (C_OUTPUT_ARRAYS=1)
+
+    kout_env = getenv("C_OUTPUT_ARRAYS");
+    if ( kout_env != NULL && strcmp( kout_env, "1" ) == 0 ) KOUT = 1;
+    if ( ELLIPS != 1 || INFMOD == 1 ) KOUT = 0; // only the ellipsoid model, without the infinite slope model
+
+    if ( KOUT == 1 ) {
+
+        a_fos_min = G_alloc_dmatrix( m, n );
+        a_pfail = G_alloc_dmatrix( m, n );
+        a_fos_stdev = G_alloc_dmatrix( m, n );
+        a_depthfail_deep = G_alloc_dmatrix( m, n );
+        a_fos_deep = G_alloc_dmatrix( m, n );
+        fill_f( &seg_fos_min, a_fos_min );
+        fill_f( &seg_pfail, a_pfail );
+        fill_f( &seg_fos_stdev, a_fos_stdev );
+        fill_f( &seg_depthfail_deep, a_depthfail_deep );
+        fill_f( &seg_fos_deep, a_fos_deep );
+        fprintf( stderr, "r.slope.stability.main: tile %i: C_OUTPUT_ARRAYS=%s\n", xint, kout_env );
     }
 
 
@@ -3036,7 +3091,7 @@ int main ( int argc, char *argv[] ) {
                             ex = x - xm + 1; // transforming coordinates
                             ey = y - ym + 1;
 
-                            Segment_get(&seg_depthfail_deep, &depthfail_deep, x, y); // reading depths
+                            depthfail_deep = out_get(&seg_depthfail_deep, a_depthfail_deep, x, y); // reading depths
                             if ( USESEG == 1 ) Segment_get(&seg_epd[lbtm+1], &epd1s, ex, ey);
                             else epd1s = epd[lbtm+1][ex][ey];
 
@@ -3044,8 +3099,8 @@ int main ( int argc, char *argv[] ) {
 
                             if ( epd1s > 0 ) { // if depth of ellipsoid bottom is larger than zero:
 
-                                Segment_get(&seg_fos_min, &fos_min, x, y); // reading old minimum factor of safety
-                                if ( PF == 1 ) Segment_get(&seg_pfail, &pfail0, x, y); // reading old slope failure probability
+                                fos_min = out_get(&seg_fos_min, a_fos_min, x, y); // reading old minimum factor of safety
+                                if ( PF == 1 ) pfail0 = out_get(&seg_pfail, a_pfail, x, y); // reading old slope failure probability
 
                                 if ( NEWMARK == 1 ) {
 
@@ -3087,7 +3142,7 @@ int main ( int argc, char *argv[] ) {
                                                 if ( PF == 0 && fos_surf[j][pf_ctr] < fos_min && epd2s > 0 ) {
                                                     // if factor of safety is lower than old value:
                                                     fos_min = fos_surf[j][pf_ctr]; // updating and storing lowest factor of safety for pixel
-                                                    Segment_put(&seg_fos_min, &fos_min, x, y);
+                                                    out_put(&seg_fos_min, a_fos_min, x, y, fos_min);
                                                     output_add = 1; // setting control for additional output to positive
                                                 }
 
@@ -3109,14 +3164,14 @@ int main ( int argc, char *argv[] ) {
 		                                    if ( depth_control > depthfail_deep ) {
                                                         fos_deep = fos_surf[j][pf_ctr];
                                                         depthfail_deep = depth_control;
-                                                        Segment_put(&seg_fos_deep, &fos_deep, x, y);
-                                                        Segment_put(&seg_depthfail_deep, &depthfail_deep, x, y);
+                                                        out_put(&seg_fos_deep, a_fos_deep, x, y, fos_deep);
+                                                        out_put(&seg_depthfail_deep, a_depthfail_deep, x, y, depthfail_deep);
                                                     }
                                                 }
                                             }
                                             if ( PF == 1 && pfaill[j] > pfail0 && epd2s > 0 ) {
                                                 // storing layer-specific slope failure probability:
-                                                Segment_put(&seg_pfail, &pfaill[j], x, y);
+                                                out_put(&seg_pfail, a_pfail, x, y, pfaill[j]);
                                                 pfail0 = pfaill[j]; // updating maximum slope failure probability for pixel
                                             }
 
@@ -3135,8 +3190,8 @@ int main ( int argc, char *argv[] ) {
                                                 fos_min = fos_meanl[j]; // updating and storing lowest factor of safety for pixel
                                                 fos_stdev0 = pow ( fos_stdevl[j] * pf_ctr_max / ( pf_ctr_max - 1 ), 0.5 );
                                                     // updating standard deviation of fos
-                                                Segment_put(&seg_fos_min, &fos_min, x, y);
-                                                Segment_put(&seg_fos_stdev, &fos_stdev0, x, y);
+                                                out_put(&seg_fos_min, a_fos_min, x, y, fos_min);
+                                                out_put(&seg_fos_stdev, a_fos_stdev, x, y, fos_stdev0);
                                                 output_add = 1; // setting control for additional output to positive
 
                                             }
@@ -3201,7 +3256,7 @@ int main ( int argc, char *argv[] ) {
 
                                     if ( PF == 0 && fosmin < fos_min && epd2s > 0 ) { // if factor of safety is lower than old value:
                                         fos_min = fosmin; // updating and storing lowest factor of safety for pixel
-                                        Segment_put(&seg_fos_min, &fos_min, x, y);
+                                        out_put(&seg_fos_min, a_fos_min, x, y, fos_min);
                                         output_add = 1; // setting control for additional output to positive
                                     }
 
@@ -3226,8 +3281,8 @@ int main ( int argc, char *argv[] ) {
 		                        if ( epd2s > 0 && depth_control > depthfail_deep ) {
                                             fos_deep = fosdeep;
                                             depthfail_deep = depth_control;
-                                            Segment_put(&seg_fos_deep, &fos_deep, x, y);
-                                            Segment_put(&seg_depthfail_deep, &depthfail_deep, x, y);
+                                            out_put(&seg_fos_deep, a_fos_deep, x, y, fos_deep);
+                                            out_put(&seg_depthfail_deep, a_depthfail_deep, x, y, depthfail_deep);
                                         }
                                     }
 
@@ -3235,7 +3290,7 @@ int main ( int argc, char *argv[] ) {
                                         // updating and storing slope failure probability:
                                         if ( pfail > pfail0 && epd2s > 0 ) {
 
-                                            Segment_put(&seg_pfail, &pfail, x, y);
+                                            out_put(&seg_pfail, a_pfail, x, y, pfail);
 
                                         }
 
@@ -3253,8 +3308,8 @@ int main ( int argc, char *argv[] ) {
                                             fos_min = fos_mean; // updating and storing lowest factor of safety for pixel
                                             fos_stdev0 = pow ( fos_stdev  * pf_ctr_max / ( pf_ctr_max - 1 ), 0.5 );
                                                 // updating standard deviation of fos
-                                            Segment_put(&seg_fos_min, &fos_min, x, y);
-                                            Segment_put(&seg_fos_stdev, &fos_stdev0, x, y);
+                                            out_put(&seg_fos_min, a_fos_min, x, y, fos_min);
+                                            out_put(&seg_fos_stdev, a_fos_stdev, x, y, fos_stdev0);
                                             output_add = 1; // setting control for additional output to positive
                                         }
 
@@ -3276,7 +3331,7 @@ int main ( int argc, char *argv[] ) {
                                         for ( j = 1; j <= jmax; j++ ) {
 
                                             if ( pfaill[j] > pfail0 && epd2s > 0 && validity[j] == 1 ) {
-                                                Segment_put(&seg_pfail, &pfaill[j], x, y);
+                                                out_put(&seg_pfail, a_pfail, x, y, pfaill[j]);
                                                 pfail0 = pfaill[j];
                                             }
 
@@ -3295,8 +3350,8 @@ int main ( int argc, char *argv[] ) {
                                                 fos_min = fos_meanl[j]; // updating and storing lowest factor of safety for pixel
                                                 fos_stdev0 = pow ( fos_stdevl[j]  * pf_ctr_max / ( pf_ctr_max - 1 ), 0.5 );
                                                     // updating standard deviation of fos
-                                                Segment_put(&seg_fos_min, &fos_min, x, y);
-                                                Segment_put(&seg_fos_stdev, &fos_stdev0, x, y);
+                                                out_put(&seg_fos_min, a_fos_min, x, y, fos_min);
+                                                out_put(&seg_fos_stdev, a_fos_stdev, x, y, fos_stdev0);
                                                 output_add = 1; // setting control for additional output to positive
                                             }
 
@@ -3373,13 +3428,15 @@ int main ( int argc, char *argv[] ) {
 
                 // Forcing to write results to segment files
 
-                    Segment_flush(&seg_fos_min);
-                    if ( PF == 1 ) {
-                        Segment_flush(&seg_pfail);
-                        Segment_flush(&seg_fos_stdev);
+                    if ( KOUT != 1 ) { // C_OUTPUT_ARRAYS=1: results stay in memory until the tile ends
+                        Segment_flush(&seg_fos_min);
+                        if ( PF == 1 ) {
+                            Segment_flush(&seg_pfail);
+                            Segment_flush(&seg_fos_stdev);
+                        }
+                        Segment_flush(&seg_depthfail_deep);
+                        Segment_flush(&seg_fos_deep);
                     }
-                    Segment_flush(&seg_depthfail_deep);
-                    Segment_flush(&seg_fos_deep);
                     if ( ADDITIONAL == 1 ) {
                         Segment_flush(&seg_cumfos_crit);
                         Segment_flush(&seg_cumsurf);
@@ -3458,7 +3515,7 @@ int main ( int argc, char *argv[] ) {
 	            for ( y = 1; y < n-1; y++ ) {
 
                         if ( PF == 0 ) { // for factor of safety:
-                            Segment_get(&seg_fos_min, &fos_min, x, y);
+                            fos_min = out_get(&seg_fos_min, a_fos_min, x, y);
                             if ( fos_min < 1 ) cell_change += 1;
                         }
                         else { // for slope failure probability:
@@ -3472,7 +3529,7 @@ int main ( int argc, char *argv[] ) {
 
                             else {
 
-                                Segment_get(&seg_pfail, &pfail, x, y);
+                                pfail = out_get(&seg_pfail, a_pfail, x, y);
                                 if ( pfail > 0 ) cell_change += pfail;
 
                             }
@@ -3529,6 +3586,17 @@ int main ( int argc, char *argv[] ) {
         else printf("Computing slope failure probability ... completed in %.2f seconds.                                    \n",
             time_elapsed);
         printf("Number of valid ellipsoids: %i out of %i.\n", ctr_valid, ctr_mcsim );
+
+
+    // Copying the output arrays back into the segment files (C_OUTPUT_ARRAYS=1)
+
+        if ( KOUT == 1 ) {
+            unfill_f( &seg_fos_min, a_fos_min );
+            unfill_f( &seg_pfail, a_pfail );
+            unfill_f( &seg_fos_stdev, a_fos_stdev );
+            unfill_f( &seg_depthfail_deep, a_depthfail_deep );
+            unfill_f( &seg_fos_deep, a_fos_deep );
+        }
     }
 
 
@@ -3983,6 +4051,11 @@ int main ( int argc, char *argv[] ) {
         free(pf_pdf_peak_csoil0[0]); free(pf_pdf_peak_csoil0); free(pf_pdf_peak_csoil[0]); free(pf_pdf_peak_csoil);
         for ( pf_ctr = 0; pf_ctr <= pf_nsteps_phi; pf_ctr++ ) { free(pf_phi0[pf_ctr][0]); free(pf_phi0[pf_ctr]); free(pf_phi[pf_ctr][0]); free(pf_phi[pf_ctr]); }
         for ( pf_ctr = 0; pf_ctr <= pf_nsteps_csoil; pf_ctr++ ) { free(pf_csoil0[pf_ctr][0]); free(pf_csoil0[pf_ctr]); free(pf_csoil[pf_ctr][0]); free(pf_csoil[pf_ctr]); }
+    }
+
+    if ( KOUT == 1 ) { // releasing output arrays
+        free( a_fos_min[0] ); free( a_fos_min ); free( a_pfail[0] ); free( a_pfail ); free( a_fos_stdev[0] ); free( a_fos_stdev );
+        free( a_depthfail_deep[0] ); free( a_depthfail_deep ); free( a_fos_deep[0] ); free( a_fos_deep );
     }
 
     if ( KARR == 1 ) { // releasing input arrays
