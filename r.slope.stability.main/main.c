@@ -64,6 +64,10 @@ int KARR = 0; // C_INPUT_ARRAYS: 0 = segment reads (original), 1 = array reads
 char *karr_env = NULL;
 int KOUT = 0; // C_OUTPUT_ARRAYS: 0 = segment files (original), 1 = arrays
 char *kout_env = NULL;
+int KTAN = 0; // C_TAN_TABLE: 0 = tan(phi) per cell (original), 1 = table lookup
+char *ktan_env = NULL;
+#define TANPHI_MAX 15707 // largest pf_phi value in the table (phi = pf_phi / 10000 < PI / 2)
+double *tanphi_tab = NULL; // tan(phi) for every integer value of pf_phi (C_TAN_TABLE)
 
 
 // Control and input variables
@@ -1412,6 +1416,26 @@ int main ( int argc, char *argv[] ) {
         fprintf( stderr, "r.slope.stability.main: tile %i: C_OUTPUT_ARRAYS=%s\n", xint, kout_env );
     }
 
+// Building the table of tan(phi) for every integer value of pf_phi (C_TAN_TABLE=1)
+
+    int phi_k = -1, k_tan; // integer phi of the current sample (-1 = not from pf_phi), table index
+    float p_tan; // phi of one table entry
+    double tan_phi; // tan(phi) used in the shear resistance
+
+    ktan_env = getenv("C_TAN_TABLE");
+    if ( ktan_env != NULL && strcmp( ktan_env, "1" ) == 0 ) KTAN = 1;
+    if ( PF != 1 ) KTAN = 0; // only for slope failure probability, where phi comes from pf_phi
+
+    if ( KTAN == 1 ) {
+
+        tanphi_tab = (double *) G_malloc( ( TANPHI_MAX + 1 ) * sizeof(double) );
+        for ( k_tan = 0; k_tan <= TANPHI_MAX; k_tan++ ) {
+            p_tan = (float)k_tan / 10000; // same float as phi in the cell loop
+            tanphi_tab[k_tan] = tan ( p_tan );
+        }
+        fprintf( stderr, "r.slope.stability.main: tile %i: C_TAN_TABLE=%s\n", xint, ktan_env );
+    }
+
 
 // Defining sample of parameters needed for slope failure probability
 
@@ -2713,6 +2737,7 @@ int main ( int argc, char *argv[] ) {
                                             if ( PF == 0 ) { // for factor of safety:
                                                 phi=pphi[ipar][j4]; // defining phi and csoil
                                                 csoil=pcsoil[ipar][j4];
+                                                phi_k = -1; // phi not from pf_phi (C_TAN_TABLE)
                                             }
                                             else { // for slope failure probability:
                                                 pf_ctr_phi = 1; // initializing counters for looping over samples of phi and csoil
@@ -2725,6 +2750,7 @@ int main ( int argc, char *argv[] ) {
                                                     // for slope failure probability with sampling of parameters:
 
                                                     phi = ( (float)(pf_phi[pf_ctr_phi][ipar][j4]) ) / 10000; // defining phi
+                                                    phi_k = pf_phi[pf_ctr_phi][ipar][j4]; // integer phi for the table (C_TAN_TABLE)
 
                                                     if ( pdftype_csoil == 4 ) { // defining csoil:
                                                         csoil = regpar1 * phi * 180 / PI + regpar2 + (float)pf_csoil[pf_ctr_csoil][ipar][j4];
@@ -2744,6 +2770,7 @@ int main ( int argc, char *argv[] ) {
                                                     // for slope failure probability with sampling of parameter combinations:
 
                                                     phi = ( (float)(pf_phi[j][ipar][j4]) ) / 10000; // defining phi
+                                                    phi_k = pf_phi[j][ipar][j4]; // integer phi for the table (C_TAN_TABLE)
 
                                                     if ( pdftype_csoil == 4 ) { // defining csoil:
                                                         csoil = regpar1 * phi * 180 / PI + regpar2 + (float)pf_csoil[j][ipar][j4];
@@ -2752,6 +2779,9 @@ int main ( int argc, char *argv[] ) {
                                                     else csoil = (float)pf_csoil[j][ipar][j4];
                                                 }
                                                 
+                                                if ( KTAN == 1 && phi_k >= 0 && phi_k <= TANPHI_MAX ) tan_phi = tanphi_tab[phi_k]; // C_TAN_TABLE=1: table lookup
+                                                else tan_phi = tan ( phi );
+
                                                 if ( REVISED == 1 ) fact_revised = cos ( beta_m );
                                                 else fact_revised = 1;
 
@@ -2759,14 +2789,14 @@ int main ( int argc, char *argv[] ) {
 
                                                     seisforce = weight_sub / 9.81 * seiscoef * epgas; //!!!CHECK dry or saturated density
 
-                                                    r_cumcell = ( csoil * area + ( weight_sub * cos ( beta_c ) - seisforce * sin( beta_c ) + n_s ) * tan ( phi )) * fact_revised;
+                                                    r_cumcell = ( csoil * area + ( weight_sub * cos ( beta_c ) - seisforce * sin( beta_c ) + n_s ) * tan_phi) * fact_revised;
                                                         // shear resistance
 
                                                     t_cumcell = ( weight_sub * sin ( beta_m ) + seisforce * cos( beta_m ) + t_s ) * fact_revised; // shear force
 
                                                 } else {
 
-                                                    r_cumcell = ( csoil * area + ( weight_sub * cos ( beta_c ) + n_s ) * tan ( phi )) * fact_revised;
+                                                    r_cumcell = ( csoil * area + ( weight_sub * cos ( beta_c ) + n_s ) * tan_phi) * fact_revised;
                                                         // shear resistance
 
                                                     t_cumcell = ( weight_sub * sin ( beta_m ) + t_s ) * fact_revised; // shear force
@@ -4052,6 +4082,8 @@ int main ( int argc, char *argv[] ) {
         for ( pf_ctr = 0; pf_ctr <= pf_nsteps_phi; pf_ctr++ ) { free(pf_phi0[pf_ctr][0]); free(pf_phi0[pf_ctr]); free(pf_phi[pf_ctr][0]); free(pf_phi[pf_ctr]); }
         for ( pf_ctr = 0; pf_ctr <= pf_nsteps_csoil; pf_ctr++ ) { free(pf_csoil0[pf_ctr][0]); free(pf_csoil0[pf_ctr]); free(pf_csoil[pf_ctr][0]); free(pf_csoil[pf_ctr]); }
     }
+
+    if ( KTAN == 1 ) G_free( tanphi_tab ); // releasing tan(phi) table
 
     if ( KOUT == 1 ) { // releasing output arrays
         free( a_fos_min[0] ); free( a_fos_min ); free( a_pfail[0] ); free( a_pfail ); free( a_fos_stdev[0] ); free( a_fos_stdev );
