@@ -77,6 +77,10 @@ def main():
     print()
     print("Completed.")
     print()
+
+    if os.environ.get("PY_MERGE_INPLACE") == "1":
+        return  # no export, the driver reads the results from this mapset
+
     print("Exporting result.")
     print()
 

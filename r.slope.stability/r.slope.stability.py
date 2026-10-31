@@ -472,7 +472,7 @@ def process_data(threadName, q):
 # Function for the chained fold of tile results
 
 
-def ChainedFold(pf, ntiles):
+def ChainedFold(pf, ntiles, inplace):
     # same rules and tile order as the tile loop, chained in one r.mapcalc run
     fos = ["f0=9999"]
     pfail = ["p0=-9999"]
@@ -481,22 +481,26 @@ def ChainedFold(pf, ntiles):
     for jid in range(1, ntiles + 1):
         j = str(jid)
         k = str(jid - 1)
-        fj = 'f%s=if(isnull("r_fos%s")==1,f%s,if("r_fos%s">f%s,f%s,"r_fos%s"))' % (
-            j, j, k, j, k, k, j)
+        if inplace:  # tile results read in place from the tile mapsets
+            rfos, rpfail, rstdev, rdepth = [
+                '"%s@map%s"' % (r, j) for r in ("r_fos", "r_pfail", "r_fos_stdev", "r_ddepth")
+            ]
+        else:  # tile results imported from GeoTIFF
+            rfos, rpfail, rstdev, rdepth = [
+                '"%s%s"' % (r, j) for r in ("r_fos", "r_pfail", "r_fos_stdev", "r_ddepth")
+            ]
+        fj = "f%s=if(isnull(%s)==1,f%s,if(%s>f%s,f%s,%s))" % (j, rfos, k, rfos, k, k, rfos)
         fos.append(fj)
         stdev.append(fj)
         depth.append(fj)
         pfail.append(
-            'p%s=if(isnull("r_pfail%s")==1,p%s,if("r_pfail%s"<p%s,p%s,"r_pfail%s"))'
-            % (j, j, k, j, k, k, j)
+            "p%s=if(isnull(%s)==1,p%s,if(%s<p%s,p%s,%s))" % (j, rpfail, k, rpfail, k, k, rpfail)
         )
         stdev.append(
-            's%s=if(isnull("r_fos_stdev%s")==1,s%s,if("r_fos%s">f%s,s%s,"r_fos_stdev%s"))'
-            % (j, j, k, j, j, k, j)
+            "s%s=if(isnull(%s)==1,s%s,if(%s>f%s,s%s,%s))" % (j, rstdev, k, rfos, j, k, rstdev)
         )
         depth.append(
-            'd%s=if(isnull("r_ddepth%s")==1,d%s,if("r_fos%s">f%s,d%s,"r_ddepth%s"))'
-            % (j, j, k, j, j, k, j)
+            "d%s=if(isnull(%s)==1,d%s,if(%s>f%s,d%s,%s))" % (j, rdepth, k, rfos, j, k, rdepth)
         )
     n = str(ntiles)
     lines = [
@@ -1471,6 +1475,15 @@ unset GRASS_BATCH_JOB"""
                     os.fchmod(fd, 0o755)  # making batch file executable
                     os.close(fd)  # closing batch file
 
+            # In-place reads: PY_MERGE_INPLACE=1 (needs PY_MERGE_CHAIN=1) skips the GeoTIFF round trip
+
+            inplace = os.environ.get("PY_MERGE_INPLACE") == "1"
+            if os.environ.get("PY_MERGE_CHAIN") != "1":
+                inplace = False  # needs the chained fold
+            if newmark or aflag or not pflag or not (iflag or not (elldens == "0")):
+                inplace = False  # modes not covered by the chained fold
+            os.environ["PY_MERGE_INPLACE"] = "1" if inplace else ""  # same decision in r.slope.stability.mult
+
             # Executing batch processing
 
             start_batch = time.time()  # storing time (start of multi-core processing)
@@ -1514,7 +1527,7 @@ unset GRASS_BATCH_JOB"""
 
                     jidstr = str(jid)
 
-                    if iflag or not (elldens == "0"):
+                    if not inplace and (iflag or not (elldens == "0")):
                         # for ellipsoid modes with more than one ellipsoid or infinite slope stability mode:
                         grass.run_command(
                             "r.in.gdal",
@@ -1580,7 +1593,7 @@ unset GRASS_BATCH_JOB"""
                             quiet=True,
                         )  # zb of critical ellipsoid
 
-                    if not elldens == "0":
+                    if not inplace and not elldens == "0":
                         grass.run_command(
                             "r.in.gdal",
                             input="TEMP/rtemp" + jidstr + "/r_ddepth" + str(jid),
@@ -1676,7 +1689,7 @@ unset GRASS_BATCH_JOB"""
 
                 foldlist = range(1, ntiles + 1)
                 if chained:
-                    ChainedFold(pf, ntiles)
+                    ChainedFold(pf, ntiles, inplace)
                     foldlist = []  # tile loop replaced by the chained fold
                 for jid in foldlist:  # loop over all tiles:
 
