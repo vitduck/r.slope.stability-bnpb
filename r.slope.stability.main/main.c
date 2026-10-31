@@ -60,6 +60,9 @@ float PF_STDEVS, UNDEFMIN, UNDEFPLUS, UNDEFLYR, CHANGEDM, PI, LENGTHMAX, LENGTHM
 
 SEGMENT seg_soilclass, seg_elev, seg_pga, seg_distance, seg_newmarkref, seg_gwdepth, seg_depthl, seg_dzdx, seg_dzdy, seg_ctrl_lyr, seg_num_lyr;
 
+int KARR = 0; // C_INPUT_ARRAYS: 0 = segment reads (original), 1 = array reads
+char *karr_env = NULL;
+
 
 // Control and input variables
 
@@ -287,6 +290,52 @@ void foutrastd ( char *gm, SEGMENT gseg_v, int gdigits ) { // output of float GR
         Rast_close( gf );
     }
 
+    return;
+}
+
+float in_f ( SEGMENT *gseg, float **garr, int gx, int gy ) { // reading one cell of a float input raster (C_INPUT_ARRAYS)
+
+    float gv;
+
+    if ( KARR == 1 ) return garr[gx][gy];
+    Segment_get( gseg, &gv, gx, gy );
+    return gv;
+}
+
+int in_i ( SEGMENT *gseg, int **garr, int gx, int gy ) { // reading one cell of an integer input raster (C_INPUT_ARRAYS)
+
+    int gv;
+
+    if ( KARR == 1 ) return garr[gx][gy];
+    Segment_get( gseg, &gv, gx, gy );
+    return gv;
+}
+
+void fill_f ( SEGMENT *gseg, float **garr ) { // copying a float input raster into an array, segment by segment
+
+    int gbx, gby, gx, gy;
+
+    for ( gbx = 0; gbx < m; gbx += nsegrc ) {
+        for ( gby = 0; gby < n; gby += nsegrc ) {
+            for ( gx = gbx; gx < gbx + nsegrc && gx < m; gx++ ) {
+                for ( gy = gby; gy < gby + nsegrc && gy < n; gy++ ) Segment_get( gseg, &garr[gx][gy], gx, gy );
+            }
+        }
+    }
+    return;
+}
+
+void fill_i ( SEGMENT *gseg, int **garr ) { // copying an integer input raster into an array, segment by segment
+
+    int gbx, gby, gx, gy;
+
+    for ( gbx = 0; gbx < m; gbx += nsegrc ) {
+        for ( gby = 0; gby < n; gby += nsegrc ) {
+            for ( gx = gbx; gx < gbx + nsegrc && gx < m; gx++ ) {
+                for ( gy = gby; gy < gby + nsegrc && gy < n; gy++ ) Segment_get( gseg, &garr[gx][gy], gx, gy );
+            }
+        }
+    }
     return;
 }
 
@@ -790,6 +839,9 @@ int main ( int argc, char *argv[] ) {
 
     SEGMENT seg_depth[nly+1];
 
+    int **a_soilclass = NULL; // input rasters as arrays (C_INPUT_ARRAYS)
+    float **a_elev = NULL, **a_gwdepth = NULL, **a_depth[nly+1];
+
 
 // Preparing segment files for input rasters and preprocessing
 
@@ -1280,6 +1332,32 @@ int main ( int argc, char *argv[] ) {
     if ( INFMOD == 1 ) Segment_flush(&seg_depth[0]);
 
 
+// Copying read-only input rasters into arrays (C_INPUT_ARRAYS=1), after their last write
+
+    for ( j = 0; j <= nly; j++ ) a_depth[j] = NULL;
+    karr_env = getenv("C_INPUT_ARRAYS");
+    if ( karr_env != NULL && strcmp( karr_env, "1" ) == 0 ) KARR = 1;
+    if ( ELLIPS != 1 ) KARR = 0; // only the ellipsoid model reads the arrays
+
+    if ( KARR == 1 ) {
+
+        a_soilclass = G_alloc_imatrix( m, n );
+        a_elev = G_alloc_dmatrix( m, n );
+        a_gwdepth = G_alloc_dmatrix( m, n );
+        fill_i( &seg_soilclass, a_soilclass );
+        fill_f( &seg_elev, a_elev );
+        fill_f( &seg_gwdepth, a_gwdepth );
+
+        if ( CLASSINF == 1 ) {
+            for ( j = 0; j <= nly; j++ ) {
+                a_depth[j] = G_alloc_dmatrix( m, n );
+                fill_f( &seg_depth[j], a_depth[j] );
+            }
+        }
+        fprintf( stderr, "r.slope.stability.main: tile %i: C_INPUT_ARRAYS=%s\n", xint, karr_env );
+    }
+
+
 // Defining sample of parameters needed for slope failure probability
 
     if ( PF == 1 ) { // for slope failure probability:
@@ -1724,14 +1802,14 @@ int main ( int argc, char *argv[] ) {
 
                 if ( ELL_ALPHADEF < 0 || ELL_BETADEF < 0 ) { // if orientation of ellipsoid is not defined:
 
-                    Segment_get(&seg_elev, &efnh[1], ell_centerx, ym); // aspect and slope of main inclination direction of slip surface
-                    Segment_get(&seg_elev, &efnh[2], xp, ym);
-                    Segment_get(&seg_elev, &efnh[3], xp, ell_centery);
-                    Segment_get(&seg_elev, &efnh[4], xp, yp);
-                    Segment_get(&seg_elev, &efnh[5], ell_centerx, yp);
-                    Segment_get(&seg_elev, &efnh[6], xm, yp);
-                    Segment_get(&seg_elev, &efnh[7], xm, ell_centery);
-                    Segment_get(&seg_elev, &efnh[8], xm, ym);
+                    efnh[1] = in_f(&seg_elev, a_elev, ell_centerx, ym); // aspect and slope of main inclination direction of slip surface
+                    efnh[2] = in_f(&seg_elev, a_elev, xp, ym);
+                    efnh[3] = in_f(&seg_elev, a_elev, xp, ell_centery);
+                    efnh[4] = in_f(&seg_elev, a_elev, xp, yp);
+                    efnh[5] = in_f(&seg_elev, a_elev, ell_centerx, yp);
+                    efnh[6] = in_f(&seg_elev, a_elev, xm, yp);
+                    efnh[7] = in_f(&seg_elev, a_elev, xm, ell_centery);
+                    efnh[8] = in_f(&seg_elev, a_elev, xm, ym);
 
                     for ( o=1; o<9; o++ ) if ( efnh[o] == UNDEFMIN ) ctrl_continue = 0; // testing validity of ellipsoid:
 
@@ -1788,7 +1866,7 @@ int main ( int argc, char *argv[] ) {
 
                             if ( CLASSINF == 1 ) {
 
-                                Segment_get(&seg_depth[nly], &arr_depthr, ell_centerxd, ell_centeryd); // reading depth of layer bottom
+                                arr_depthr = in_f(&seg_depth[nly], a_depth[nly], ell_centerxd, ell_centeryd); // reading depth of layer bottom
                                 if ( ELLCMAX > arr_depthr * cos ( beta ) / ( 1 - ell_zb_rat ) )
                                     ELLCMAX = arr_depthr * cos ( beta ) / ( 1 - ell_zb_rat );
                             }
@@ -1809,7 +1887,7 @@ int main ( int argc, char *argv[] ) {
                         ell_centery_metric = bd_north - ( float ) ell_centerx * csz;
                         ell_centerx_metric = ( float ) ell_centery * csz + bd_west;
 
-                        Segment_get(&seg_elev, &param_elev, ell_centerx, ell_centery); // z coordinate of ellipsoid centre
+                        param_elev = in_f(&seg_elev, a_elev, ell_centerx, ell_centery); // z coordinate of ellipsoid centre
                         zell_0 = param_elev + ell_zb / cos ( beta );
 
 
@@ -1828,15 +1906,15 @@ int main ( int argc, char *argv[] ) {
                                     ex = x - xm + 1;
                                     ey = y - ym + 1;
 
-                                    Segment_get(&seg_soilclass, &pscs, x, y); // reading soil class
+                                    pscs = in_i(&seg_soilclass, a_soilclass, x, y); // reading soil class
 
                                     if ( USESEG == 1 ) Segment_put(&seg_esoilclass, &pscs, ex, ey); // writing soil class
                                     else eparam_soilclass[ex][ey] = pscs;
 
-                                    Segment_get(&seg_elev, &param_elev, x, y);
+                                    param_elev = in_f(&seg_elev, a_elev, x, y);
                                     epes = (int)(param_elev * CHANGEDM + 0.5);
                                     ezslips = epes;
-                                    Segment_get(&seg_gwdepth, &param_gwdepth, x, y);
+                                    param_gwdepth = in_f(&seg_gwdepth, a_gwdepth, x, y);
                                     dgws = (int)(param_gwdepth * CHANGEDM + 0.5);
                                     if ( USESEG == 1 ) Segment_put(&seg_epe, &epes, ex, ey);
                                     else epe[ex][ey] = epes;
@@ -1855,7 +1933,7 @@ int main ( int argc, char *argv[] ) {
                                     if ( CLASSINF == 1 ) { // if soil class-based mode applies:
 
                                         for ( j = 0; j <= nly; j++ ) {
-                                            Segment_get(&seg_depth[j], &arr_depthr, x, y); // reading depth of layer bottom from array
+                                            arr_depthr = in_f(&seg_depth[j], a_depth[j], x, y); // reading depth of layer bottom from array
                                             epds = (int)( arr_depthr * CHANGEDM ); // converting to integer and writing to array
                                             if ( USESEG == 1 ) Segment_put(&seg_epd[j], &epds, ex, ey);
                                             else epd[j][ex][ey] = epds;
@@ -3905,6 +3983,11 @@ int main ( int argc, char *argv[] ) {
         free(pf_pdf_peak_csoil0[0]); free(pf_pdf_peak_csoil0); free(pf_pdf_peak_csoil[0]); free(pf_pdf_peak_csoil);
         for ( pf_ctr = 0; pf_ctr <= pf_nsteps_phi; pf_ctr++ ) { free(pf_phi0[pf_ctr][0]); free(pf_phi0[pf_ctr]); free(pf_phi[pf_ctr][0]); free(pf_phi[pf_ctr]); }
         for ( pf_ctr = 0; pf_ctr <= pf_nsteps_csoil; pf_ctr++ ) { free(pf_csoil0[pf_ctr][0]); free(pf_csoil0[pf_ctr]); free(pf_csoil[pf_ctr][0]); free(pf_csoil[pf_ctr]); }
+    }
+
+    if ( KARR == 1 ) { // releasing input arrays
+        free( a_soilclass[0] ); free( a_soilclass ); free( a_elev[0] ); free( a_elev ); free( a_gwdepth[0] ); free( a_gwdepth );
+        if ( CLASSINF == 1 ) for ( j = 0; j <= nly; j++ ) { free( a_depth[j][0] ); free( a_depth[j] ); }
     }
 
     if ( NEWMARK == 1 ) { free( dnewmark_surf[0] ); free( dnewmark_surf ); }}
