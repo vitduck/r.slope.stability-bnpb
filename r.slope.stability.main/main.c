@@ -60,14 +60,11 @@ float PF_STDEVS, UNDEFMIN, UNDEFPLUS, UNDEFLYR, CHANGEDM, PI, LENGTHMAX, LENGTHM
 
 SEGMENT seg_soilclass, seg_elev, seg_pga, seg_distance, seg_newmarkref, seg_gwdepth, seg_depthl, seg_dzdx, seg_dzdy, seg_ctrl_lyr, seg_num_lyr;
 
-int KARR = 0; // C_INPUT_ARRAYS: 0 = segment reads (original), 1 = array reads
-char *karr_env = NULL;
-int KOUT = 0; // C_OUTPUT_ARRAYS: 0 = segment files (original), 1 = arrays
-char *kout_env = NULL;
-int KTAN = 0; // C_TAN_TABLE: 0 = tan(phi) per cell (original), 1 = table lookup
-char *ktan_env = NULL;
+int KARR = 0; // input arrays: 0 = segment reads (original), 1 = array reads
+int KOUT = 0; // output arrays: 0 = segment files (original), 1 = arrays
+int KTAN = 0; // tan table: 0 = tan(phi) per cell (original), 1 = table lookup
 #define TANPHI_MAX 15707 // largest pf_phi value in the table (phi = pf_phi / 10000 < PI / 2)
-double *tanphi_tab = NULL; // tan(phi) for every integer value of pf_phi (C_TAN_TABLE)
+double *tanphi_tab = NULL; // tan(phi) for every integer value of pf_phi (tan table)
 
 
 // Control and input variables
@@ -299,7 +296,7 @@ void foutrastd ( char *gm, SEGMENT gseg_v, int gdigits ) { // output of float GR
     return;
 }
 
-float in_f ( SEGMENT *gseg, float **garr, int gx, int gy ) { // reading one cell of a float input raster (C_INPUT_ARRAYS)
+float in_f ( SEGMENT *gseg, float **garr, int gx, int gy ) { // reading one cell of a float input raster (input arrays)
 
     float gv;
 
@@ -308,7 +305,7 @@ float in_f ( SEGMENT *gseg, float **garr, int gx, int gy ) { // reading one cell
     return gv;
 }
 
-int in_i ( SEGMENT *gseg, int **garr, int gx, int gy ) { // reading one cell of an integer input raster (C_INPUT_ARRAYS)
+int in_i ( SEGMENT *gseg, int **garr, int gx, int gy ) { // reading one cell of an integer input raster (input arrays)
 
     int gv;
 
@@ -345,7 +342,7 @@ void fill_i ( SEGMENT *gseg, int **garr ) { // copying an integer input raster i
     return;
 }
 
-float out_get ( SEGMENT *gseg, float **garr, int gx, int gy ) { // reading one cell of an output raster (C_OUTPUT_ARRAYS)
+float out_get ( SEGMENT *gseg, float **garr, int gx, int gy ) { // reading one cell of an output raster (output arrays)
 
     float gv;
 
@@ -354,7 +351,7 @@ float out_get ( SEGMENT *gseg, float **garr, int gx, int gy ) { // reading one c
     return gv;
 }
 
-void out_put ( SEGMENT *gseg, float **garr, int gx, int gy, float gv ) { // writing one cell of an output raster (C_OUTPUT_ARRAYS)
+void out_put ( SEGMENT *gseg, float **garr, int gx, int gy, float gv ) { // writing one cell of an output raster (output arrays)
 
     if ( KOUT == 1 ) garr[gx][gy] = gv;
     else Segment_put( gseg, &gv, gx, gy );
@@ -876,9 +873,9 @@ int main ( int argc, char *argv[] ) {
 
     SEGMENT seg_depth[nly+1];
 
-    int **a_soilclass = NULL; // input rasters as arrays (C_INPUT_ARRAYS)
+    int **a_soilclass = NULL; // input rasters as arrays
     float **a_elev = NULL, **a_gwdepth = NULL, **a_depth[nly+1];
-    float **a_fos_min = NULL, **a_pfail = NULL, **a_fos_stdev = NULL, **a_depthfail_deep = NULL, **a_fos_deep = NULL; // output rasters as arrays (C_OUTPUT_ARRAYS)
+    float **a_fos_min = NULL, **a_pfail = NULL, **a_fos_stdev = NULL, **a_depthfail_deep = NULL, **a_fos_deep = NULL; // output rasters as arrays
 
 
 // Preparing segment files for input rasters and preprocessing
@@ -1370,12 +1367,10 @@ int main ( int argc, char *argv[] ) {
     if ( INFMOD == 1 ) Segment_flush(&seg_depth[0]);
 
 
-// Copying read-only input rasters into arrays (C_INPUT_ARRAYS=1), after their last write
+// Copying read-only input rasters into arrays, after their last write
 
     for ( j = 0; j <= nly; j++ ) a_depth[j] = NULL;
-    karr_env = getenv("C_INPUT_ARRAYS");
-    if ( karr_env != NULL && strcmp( karr_env, "1" ) == 0 ) KARR = 1;
-    if ( ELLIPS != 1 ) KARR = 0; // only the ellipsoid model reads the arrays
+    if ( ELLIPS == 1 ) KARR = 1; // only the ellipsoid model reads the arrays
 
     if ( KARR == 1 ) {
 
@@ -1392,14 +1387,11 @@ int main ( int argc, char *argv[] ) {
                 fill_f( &seg_depth[j], a_depth[j] );
             }
         }
-        fprintf( stderr, "r.slope.stability.main: tile %i: C_INPUT_ARRAYS=%s\n", xint, karr_env );
     }
 
-// Copying the output rasters with their start values into arrays (C_OUTPUT_ARRAYS=1)
+// Copying the output rasters with their start values into arrays
 
-    kout_env = getenv("C_OUTPUT_ARRAYS");
-    if ( kout_env != NULL && strcmp( kout_env, "1" ) == 0 ) KOUT = 1;
-    if ( ELLIPS != 1 || INFMOD == 1 ) KOUT = 0; // only the ellipsoid model, without the infinite slope model
+    if ( ELLIPS == 1 && INFMOD != 1 ) KOUT = 1; // only the ellipsoid model, without the infinite slope model
 
     if ( KOUT == 1 ) {
 
@@ -1413,18 +1405,15 @@ int main ( int argc, char *argv[] ) {
         fill_f( &seg_fos_stdev, a_fos_stdev );
         fill_f( &seg_depthfail_deep, a_depthfail_deep );
         fill_f( &seg_fos_deep, a_fos_deep );
-        fprintf( stderr, "r.slope.stability.main: tile %i: C_OUTPUT_ARRAYS=%s\n", xint, kout_env );
     }
 
-// Building the table of tan(phi) for every integer value of pf_phi (C_TAN_TABLE=1)
+// Building the table of tan(phi) for every integer value of pf_phi
 
     int phi_k = -1, k_tan; // integer phi of the current sample (-1 = not from pf_phi), table index
     float p_tan; // phi of one table entry
     double tan_phi; // tan(phi) used in the shear resistance
 
-    ktan_env = getenv("C_TAN_TABLE");
-    if ( ktan_env != NULL && strcmp( ktan_env, "1" ) == 0 ) KTAN = 1;
-    if ( PF != 1 ) KTAN = 0; // only for slope failure probability, where phi comes from pf_phi
+    if ( PF == 1 ) KTAN = 1; // only for slope failure probability, where phi comes from pf_phi
 
     if ( KTAN == 1 ) {
 
@@ -1433,7 +1422,6 @@ int main ( int argc, char *argv[] ) {
             p_tan = (float)k_tan / 10000; // same float as phi in the cell loop
             tanphi_tab[k_tan] = tan ( p_tan );
         }
-        fprintf( stderr, "r.slope.stability.main: tile %i: C_TAN_TABLE=%s\n", xint, ktan_env );
     }
 
 
@@ -2737,7 +2725,7 @@ int main ( int argc, char *argv[] ) {
                                             if ( PF == 0 ) { // for factor of safety:
                                                 phi=pphi[ipar][j4]; // defining phi and csoil
                                                 csoil=pcsoil[ipar][j4];
-                                                phi_k = -1; // phi not from pf_phi (C_TAN_TABLE)
+                                                phi_k = -1; // phi not from pf_phi (tan table)
                                             }
                                             else { // for slope failure probability:
                                                 pf_ctr_phi = 1; // initializing counters for looping over samples of phi and csoil
@@ -2750,7 +2738,7 @@ int main ( int argc, char *argv[] ) {
                                                     // for slope failure probability with sampling of parameters:
 
                                                     phi = ( (float)(pf_phi[pf_ctr_phi][ipar][j4]) ) / 10000; // defining phi
-                                                    phi_k = pf_phi[pf_ctr_phi][ipar][j4]; // integer phi for the table (C_TAN_TABLE)
+                                                    phi_k = pf_phi[pf_ctr_phi][ipar][j4]; // integer phi for the table
 
                                                     if ( pdftype_csoil == 4 ) { // defining csoil:
                                                         csoil = regpar1 * phi * 180 / PI + regpar2 + (float)pf_csoil[pf_ctr_csoil][ipar][j4];
@@ -2770,7 +2758,7 @@ int main ( int argc, char *argv[] ) {
                                                     // for slope failure probability with sampling of parameter combinations:
 
                                                     phi = ( (float)(pf_phi[j][ipar][j4]) ) / 10000; // defining phi
-                                                    phi_k = pf_phi[j][ipar][j4]; // integer phi for the table (C_TAN_TABLE)
+                                                    phi_k = pf_phi[j][ipar][j4]; // integer phi for the table
 
                                                     if ( pdftype_csoil == 4 ) { // defining csoil:
                                                         csoil = regpar1 * phi * 180 / PI + regpar2 + (float)pf_csoil[j][ipar][j4];
@@ -2779,7 +2767,7 @@ int main ( int argc, char *argv[] ) {
                                                     else csoil = (float)pf_csoil[j][ipar][j4];
                                                 }
                                                 
-                                                if ( KTAN == 1 && phi_k >= 0 && phi_k <= TANPHI_MAX ) tan_phi = tanphi_tab[phi_k]; // C_TAN_TABLE=1: table lookup
+                                                if ( KTAN == 1 && phi_k >= 0 && phi_k <= TANPHI_MAX ) tan_phi = tanphi_tab[phi_k]; // table lookup
                                                 else tan_phi = tan ( phi );
 
                                                 if ( REVISED == 1 ) fact_revised = cos ( beta_m );
@@ -3458,7 +3446,7 @@ int main ( int argc, char *argv[] ) {
 
                 // Forcing to write results to segment files
 
-                    if ( KOUT != 1 ) { // C_OUTPUT_ARRAYS=1: results stay in memory until the tile ends
+                    if ( KOUT != 1 ) { // output arrays: results stay in memory until the tile ends
                         Segment_flush(&seg_fos_min);
                         if ( PF == 1 ) {
                             Segment_flush(&seg_pfail);
@@ -3618,7 +3606,7 @@ int main ( int argc, char *argv[] ) {
         printf("Number of valid ellipsoids: %i out of %i.\n", ctr_valid, ctr_mcsim );
 
 
-    // Copying the output arrays back into the segment files (C_OUTPUT_ARRAYS=1)
+    // Copying the output arrays back into the segment files
 
         if ( KOUT == 1 ) {
             unfill_f( &seg_fos_min, a_fos_min );

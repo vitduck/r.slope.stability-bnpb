@@ -1475,14 +1475,12 @@ unset GRASS_BATCH_JOB"""
                     os.fchmod(fd, 0o755)  # making batch file executable
                     os.close(fd)  # closing batch file
 
-            # In-place reads: PY_MERGE_INPLACE=1 (needs PY_MERGE_CHAIN=1) skips the GeoTIFF round trip
+            # In-place reads: the chained fold reads the tile results in place, no GeoTIFF round trip
 
-            inplace = os.environ.get("PY_MERGE_INPLACE") == "1"
-            if os.environ.get("PY_MERGE_CHAIN") != "1":
-                inplace = False  # needs the chained fold
+            inplace = True
             if newmark or aflag or not pflag or not (iflag or not (elldens == "0")):
                 inplace = False  # modes not covered by the chained fold
-            os.environ["PY_MERGE_INPLACE"] = "1" if inplace else ""  # same decision in r.slope.stability.mult
+            os.environ["PY_MERGE_INPLACE"] = "1" if inplace else ""  # tells r.slope.stability.mult, not a user setting
 
             # Executing batch processing
 
@@ -1637,9 +1635,9 @@ unset GRASS_BATCH_JOB"""
                 "g.region", n=n0, s=s0, w=w0, e=e0, quiet=True
             )  # restoring original extent
 
-            # Chained fold: PY_MERGE_CHAIN=1 replaces the tile loop by one r.mapcalc run
+            # Chained fold: one r.mapcalc run replaces the tile loop
 
-            chained = os.environ.get("PY_MERGE_CHAIN") == "1"
+            chained = True
             if newmark or aflag or not pflag or not (iflag or not (elldens == "0")):
                 chained = False  # modes not covered by the chained fold
 
@@ -2321,11 +2319,8 @@ unset GRASS_BATCH_JOB"""
 
     rprocs = []  # parallel map plot processes
 
-    def rplot(cmd, shell):  # map plot, in parallel if R_PLOT_PAR=1
-        if os.environ.get("R_PLOT_PAR") == "1":
-            rprocs.append(subprocess.Popen(cmd, shell=shell))
-        else:
-            subprocess.call(cmd, shell=shell)
+    def rplot(cmd, shell):  # map plot, in parallel
+        rprocs.append(subprocess.Popen(cmd, shell=shell))
 
     # confirmation and visualization
 
