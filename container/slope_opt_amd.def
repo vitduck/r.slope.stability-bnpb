@@ -1,0 +1,93 @@
+Bootstrap: localimage
+From: slope_base.sif
+
+%arguments
+    REPO=https://github.com/vitduck/r.slope.stability-bnpb.git
+
+%labels
+    Author      Choi, Hyojin (Moasys)
+    Version     1.9
+
+%post
+    # ------------- #
+    # aocc compiler #
+    # ------------- #
+    dnf install -y /src/aocc-compiler-6.0.0-1.x86_64.rpm
+
+    # environment setup
+    set +eu
+    . /opt/intel/oneapi/setvars.sh
+    . /opt/AMD/aocc-compiler-6.0.0/setenv_AOCC.sh
+
+    set -e
+
+    # -------------------------------#
+    # r.slope.stability-bnpb clone   #
+    # -------------------------------#
+    mkdir -p /opt/build
+    cd /opt/build
+
+    git clone -q {{ REPO }} /opt/build/r.slope.stability-bnpb
+
+    # ---- #
+    # refs #
+    # ---- #
+    # orig: upstream release with build fixes only (reference)
+    # c4:   optimized version (default)
+    cat > /opt/build/refs.txt << 'EOF'
+orig
+c4
+EOF
+
+    # -------- #
+    # variants #
+    # -------- #
+    # first row is the default
+    cat > /opt/build/variants.txt << 'EOF'
+aocc/zen3|clang|-O2 -march=znver3 -fPIC
+aocc/zen4|clang|-O2 -march=znver4 -mprefer-vector-width=512 -fPIC
+aocc/zen5|clang|-O2 -march=znver5 -mprefer-vector-width=512 -fPIC
+icx/zen3|icx -static-intel|-O2 -march=znver3 -fPIC
+icx/zen4|icx -static-intel|-O2 -march=znver4 -qopt-zmm-usage=high -fPIC
+icx/zen5|icx -static-intel|-O2 -march=znver5 -qopt-zmm-usage=high -fPIC
+gcc/zen3|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver3 -fPIC
+gcc/zen4|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver4 -mprefer-vector-width=512 -fPIC
+gcc/zen5|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver5 -mprefer-vector-width=512 -fPIC
+EOF
+
+    mkdir -p /opt/grass7/addon
+    echo "c4/$(head -n 1 /opt/build/variants.txt | cut -d'|' -f1)" > /opt/grass7/addon/default.txt
+
+    # ----- #
+    # build #
+    # ----- #
+    while read -r ref; do
+        src=/opt/build/src/$ref
+        mkdir -p $src
+        git -C /opt/build/r.slope.stability-bnpb archive $ref | tar -x -C $src
+
+        while IFS='|' read -r tree cc cflags; do
+            prefix=/opt/grass7/addon/$ref/$tree
+            mkdir -p $prefix
+            echo '{"tree": []}' > $prefix/addons_paths.json
+
+            cc_esc=$(echo "$cc" | sed 's/ /\\ /g')
+            cflags_esc=$(echo "$cflags" | sed 's/ /\\ /g')
+
+            MAKEFLAGS="CC=$cc_esc CFLAGS=$cflags_esc" \
+            grass --tmp-location EPSG:4326 --exec \
+            g.extension extension=r.slope.stability \
+            url=$src prefix=$prefix < /dev/null
+
+            if [ ! -x $prefix/bin/r.slope.stability.main ]; then
+                echo "build failed: $prefix"
+                exit 1
+            fi
+
+            mkdir -p $prefix/etc/r.slope.stability.rcode
+            cp $src/R_code/*.R $prefix/etc/r.slope.stability.rcode/
+        done < /opt/build/variants.txt
+    done < /opt/build/refs.txt
+
+%environment
+    export GRASS_ADDON_BASE=/opt/grass7/addon/$(cat /opt/grass7/addon/default.txt)

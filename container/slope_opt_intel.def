@@ -1,0 +1,84 @@
+Bootstrap: localimage
+From: slope_base.sif
+
+%arguments
+    REPO=https://github.com/vitduck/r.slope.stability-bnpb.git
+
+%labels
+    Author      Choi, Hyojin (Moasys)
+    Version     1.9
+
+%post
+    # environment setup
+    set +eu
+    . /opt/intel/oneapi/setvars.sh
+
+    set -e
+
+    # -------------------------------#
+    # r.slope.stability-bnpb clone   #
+    # -------------------------------#
+    mkdir -p /opt/build
+    cd /opt/build
+
+    git clone -q {{ REPO }} /opt/build/r.slope.stability-bnpb
+
+    # ---- #
+    # refs #
+    # ---- #
+    # orig: upstream release with build fixes only (reference)
+    # c4:   optimized version (default)
+    cat > /opt/build/refs.txt << 'EOF'
+orig
+c4
+EOF
+
+    # -------- #
+    # variants #
+    # -------- #
+    # first row is the default
+    cat > /opt/build/variants.txt << 'EOF'
+icx/avx|icx -static-intel|-O2 -xAVX -fPIC
+icx/avx2|icx -static-intel|-O2 -xCORE-AVX2 -fPIC
+icx/avx512|icx -static-intel|-O2 -xCORE-AVX512 -qopt-zmm-usage=high -fPIC
+gcc/avx|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=ivybridge -fPIC
+gcc/avx2|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=haswell -fPIC
+gcc/avx512|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=skylake-avx512 -mprefer-vector-width=512 -fPIC
+EOF
+
+    mkdir -p /opt/grass7/addon
+    echo "c4/$(head -n 1 /opt/build/variants.txt | cut -d'|' -f1)" > /opt/grass7/addon/default.txt
+
+    # ----- #
+    # build #
+    # ----- #
+    while read -r ref; do
+        src=/opt/build/src/$ref
+        mkdir -p $src
+        git -C /opt/build/r.slope.stability-bnpb archive $ref | tar -x -C $src
+
+        while IFS='|' read -r tree cc cflags; do
+            prefix=/opt/grass7/addon/$ref/$tree
+            mkdir -p $prefix
+            echo '{"tree": []}' > $prefix/addons_paths.json
+
+            cc_esc=$(echo "$cc" | sed 's/ /\\ /g')
+            cflags_esc=$(echo "$cflags" | sed 's/ /\\ /g')
+
+            MAKEFLAGS="CC=$cc_esc CFLAGS=$cflags_esc" \
+            grass --tmp-location EPSG:4326 --exec \
+            g.extension extension=r.slope.stability \
+            url=$src prefix=$prefix < /dev/null
+
+            if [ ! -x $prefix/bin/r.slope.stability.main ]; then
+                echo "build failed: $prefix"
+                exit 1
+            fi
+
+            mkdir -p $prefix/etc/r.slope.stability.rcode
+            cp $src/R_code/*.R $prefix/etc/r.slope.stability.rcode/
+        done < /opt/build/variants.txt
+    done < /opt/build/refs.txt
+
+%environment
+    export GRASS_ADDON_BASE=/opt/grass7/addon/$(cat /opt/grass7/addon/default.txt)

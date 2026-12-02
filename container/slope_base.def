@@ -1,0 +1,105 @@
+Bootstrap: docker
+From: rockylinux/rockylinux:8.10.20240528
+
+%labels
+    Author      Choi, Hyojin (Moasys)
+    Version     1.9
+
+%setup
+    mkdir -p "${SINGULARITY_ROOTFS}/src"
+
+%post
+    # -------------------------------- #
+    # oneapi dependencies installation #
+    # -------------------------------- #
+    dnf install -y gcc-c++
+    dnf install -y procps
+    dnf install -y ncurses
+
+    # ----------------- #
+    # oneapi repository #
+    # ----------------- #
+    dnf update -y ca-certificates
+
+    cat > /etc/yum.repos.d/oneAPI.repo << 'EOF'
+[oneAPI]
+name=Intel oneAPI repository
+baseurl=https://yum.repos.intel.com/oneapi
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://yum.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB
+EOF
+
+    # ----------------- #
+    # oneapi: icx/vtune #
+    # ----------------- #
+    dnf install -y intel-oneapi-dpcpp-cpp-2026.2-2026.2.1
+    dnf install -y intel-oneapi-vtune-2026.7.0
+
+    # -------------- #
+    # gcc-toolset-14 #
+    # -------------- #
+    dnf install -y gcc-toolset-14
+
+    # environment setup
+    set +eu
+    . /opt/intel/oneapi/setvars.sh
+
+    cat > /.singularity.d/env/90-environment.sh << EOF
+#!/bin/sh
+export PATH=$PATH
+export LD_LIBRARY_PATH=$LD_LIBRARY_PATH
+export LIBRARY_PATH=$LIBRARY_PATH
+export CPATH=$CPATH
+export MANPATH=$MANPATH
+export PKG_CONFIG_PATH=$PKG_CONFIG_PATH
+export ONEAPI_ROOT=$ONEAPI_ROOT
+export CMPLR_ROOT=$CMPLR_ROOT
+export VTUNE_PROFILER_DIR=$VTUNE_PROFILER_DIR
+EOF
+
+    # ----------------- #
+    # epel installation #
+    # ----------------- #
+    dnf install -y epel-release
+
+    # --------------------------------#
+    # grass dependencies installation #
+    # --------------------------------#
+    /usr/bin/crb enable
+    dnf install -y subversion
+    dnf install -y gdb
+    dnf install -y strace
+    dnf install -y wget
+    dnf install -y unzip
+    dnf install -y git
+    dnf install -y proj-devel
+    dnf install -y gdal-devel
+    dnf install -y sqlite-devel
+    dnf install -y grass grass-devel
+    dnf install -y redhat-rpm-config
+    dnf install -y time
+    dnf install -y geos-devel
+
+    # locale issue 
+    dnf install -y glibc-langpack-en
+
+    # -------------- #
+    # R installation #
+    # -------------- #
+    curl -O https://cdn.posit.co/r/centos-8/pkgs/R-4.2.2-1-1.x86_64.rpm
+    dnf install -y R-4.2.2-1-1.x86_64.rpm
+
+    ln -s /opt/R/4.2.2/bin/R /usr/local/bin/R
+    ln -s /opt/R/4.2.2/bin/Rscript /usr/local/bin/Rscript
+
+    Rscript -e 'options(timeout=600); install.packages("https://cran.r-project.org/src/contrib/Archive/sp/sp_1.6-1.tar.gz", repos = NULL, type = "source")'
+    Rscript -e 'options(timeout=600); install.packages("https://cran.r-project.org/src/contrib/Archive/rgdal/rgdal_1.6-7.tar.gz", repos = NULL, type = "source", configure.args = c("--with-gdal-config=/usr/bin/gdal-config"))'
+
+    Rscript -e 'options(timeout=600); install.packages("Rcpp", repos="https://cloud.r-project.org")'
+
+    Rscript -e 'options(timeout=600); install.packages("https://cran.r-project.org/src/contrib/Archive/terra/terra_1.8-5.tar.gz", repos=NULL, type="source")'
+    Rscript -e 'options(timeout=600); install.packages("https://cran.r-project.org/src/contrib/Archive/raster/raster_3.6-31.tar.gz", repos=NULL, type="source")'
+
+    R -e 'options(timeout=600); install.packages(c("fmsb", "ROCR"), repos="https://cloud.r-project.org")'
