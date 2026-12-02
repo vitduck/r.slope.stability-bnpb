@@ -42,6 +42,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <stdint.h>
 
 
 // Operational variables
@@ -504,10 +505,37 @@ double tan_phi; // tan(phi) used in the shear resistance
 int k_s2; // counter for allocating s2_data
 
 
+// Random numbers: one stream per slip surface, same generator as rand()
+
+struct random_data rdata; // state of the stream of the current slip surface
+char rstate[128];
+
+unsigned int surface_seed ( unsigned int tseed, unsigned int isurf ) { // seed of one slip surface from the tile seed and the surface number
+
+    unsigned int h = tseed * 0x9E3779B1u ^ isurf;
+
+    h ^= h >> 16;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 13;
+    h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    return h;
+}
+
+int rand_s ( void ) { // next random number of the current slip surface, in place of rand()
+
+    int32_t r;
+
+    random_r ( &rdata, &r );
+    return r;
+}
+
+
 // One slip surface: the body of the Monte Carlo loop
 
 void surface ( void ) {
 
+    initstate_r ( surface_seed ( (unsigned int) timer, (unsigned int) ctr_mcsim ), rstate, sizeof(rstate), &rdata ); // one random stream per slip surface
            for ( j=1; j <= jmax+1; j++ ) validity[j] = 1; // initializing validity of layers
 
 
@@ -530,7 +558,7 @@ void surface ( void ) {
             if ( ZBMAX > ZBMIN ) {
 
                 randmax = ( int ) ( 1000 * ( ZBMAX - ZBMIN ) + 0.5 );
-                ell_zb_rat = ( ( ( float ) ( rand()%randmax ) ) ) / 1000 + ZBMIN;
+                ell_zb_rat = ( ( ( float ) ( rand_s()%randmax ) ) ) / 1000 + ZBMIN;
             }
             else ell_zb_rat = ZBMAX;
 
@@ -542,7 +570,7 @@ void surface ( void ) {
             if ( ELLAMAX > ELLAMIN ) {
 
                 randmax = ( int ) ( 1000 * ( ELLAMAX - ELLAMIN ) + 0.5 );
-                ell_a = ( ( float ) ( ( rand()%randmax ) ) ) / 1000 + ELLAMIN;
+                ell_a = ( ( float ) ( ( rand_s()%randmax ) ) ) / 1000 + ELLAMIN;
             }
             else ell_a = ELLAMAX;
 
@@ -557,7 +585,7 @@ void surface ( void ) {
                 if ( ELLBMAX > ELLBMIN ) {
 
                     randmax = ( int ) ( 1000 * ( ELLBMAX - ELLBMIN ) + 0.5 );
-                    ell_b = ( ( float ) ( ( rand()%randmax ) ) ) / 1000 + ELLBMIN;
+                    ell_b = ( ( float ) ( ( rand_s()%randmax ) ) ) / 1000 + ELLBMIN;
                 }
                 else ell_b = ELLBMAX;
             }
@@ -569,14 +597,14 @@ void surface ( void ) {
             if ( ell_a > ell_b ) ell_max = ell_a; else ell_max = ell_b;
             if ( CENTERX == UNDEFMIN ) {
                 randmax = m - 2 * ( int ) ( ( ell_max / csz ) + 0.5 );
-                ell_centerx = ( int ) ( ( rand()%randmax ) + 0.5 ) + ( int ) ( ( ell_max / csz ) + 0.5 );
+                ell_centerx = ( int ) ( ( rand_s()%randmax ) + 0.5 ) + ( int ) ( ( ell_max / csz ) + 0.5 );
             }
             else ell_centerx = (int) ( ( ( bd_north - CENTERY ) / csz ) + 0.5 );
             ell_centery_metric = bd_north - ( float ) ell_centerx * csz;
 
             if ( CENTERY == UNDEFMIN ) {
                 randmax = n - 2 * ( int ) ( ( ell_max / csz ) + 0.5 );
-                ell_centery = ( int ) ( ( rand()%randmax ) + 0.5 ) + ( int ) ( ( ell_max / csz ) + 0.5 );
+                ell_centery = ( int ) ( ( rand_s()%randmax ) + 0.5 ) + ( int ) ( ( ell_max / csz ) + 0.5 );
             }
             else ell_centery = (int) ( ( ( CENTERX - bd_west ) / csz ) + 0.5 );
             ell_centerx_metric = ( float ) ell_centery * csz + bd_west;
@@ -584,7 +612,7 @@ void surface ( void ) {
             if ( ELL_ALPHADEF < 0 || ELL_BETADEF < 0 ) {
 
                 randmax = 500;
-                fit = (float)(( rand()%randmax ) + 500 ) / 1000;
+                fit = (float)(( rand_s()%randmax ) + 500 ) / 1000;
             }
             else fit = 1;
 
@@ -677,7 +705,7 @@ void surface ( void ) {
                         }
                         if ( ELLCMAX > ELLCMIN  + 0.001 ) {
                             randmax = ( int ) ( 1000 * ( ELLCMAX - ELLCMIN ) + 0.5 );
-                            ell_c = ( ( float ) ( rand()%randmax ) ) / 1000 + ELLCMIN;
+                            ell_c = ( ( float ) ( rand_s()%randmax ) ) / 1000 + ELLCMIN;
                         }
                         else ell_c = ELLCMAX;
                     }
@@ -1004,7 +1032,7 @@ void surface ( void ) {
                             while ( pf_ctr < pf_nsteps_depth ) {
 
                                 pf_ctr0 += 1;
-                                pf_depth0 = ( float )( rand()%randmax );
+                                pf_depth0 = ( float )( rand_s()%randmax );
                                 pf_depth_test = pf_depth_min + pf_depth_int * pf_depth0 / (float)randmax;
 
                                 if ( pdftype_depth == 0 ) pf_pdf_depth = 1; // rectangular distribution
@@ -1017,7 +1045,7 @@ void surface ( void ) {
                                 else pf_pdf_depth = ( 1 / pf_depth_mean * exp ( -( 1 / pf_depth_mean ) * pf_depth_test ));
                                     // exponential distribution
                                 pf_ctr0 += 1; // random probability density
-                                pf_pdf0 = ( float )( rand()%randmax );
+                                pf_pdf0 = ( float )( rand_s()%randmax );
                                 pf_pdf_test = pf_pdf0 * pf_pdf_peak_depth / (float)randmax;
 
                                 if ( pf_pdf_test <= pf_pdf_depth ) {
@@ -1065,7 +1093,7 @@ void surface ( void ) {
                                         while ( pf_ctr < pf_nsteps_phi ) {
 
                                             pf_ctr0 += 1;
-                                            pf_phi00 = ( float )( rand()%randmax );
+                                            pf_phi00 = ( float )( rand_s()%randmax );
                                             pf_phi_test = pf_phi_min + pf_phi_int * pf_phi00 / (float)randmax;
 
                                             if ( pdftype_phi == 0 ) pf_pdf_phi = 1; // rectangular distribution
@@ -1078,7 +1106,7 @@ void surface ( void ) {
                                             else pf_pdf_phi = ( 1 / pf_phi_mean * exp ( -( 1 / pf_phi_mean ) * pf_phi_test ));
                                                 // exponential distribution
                                             pf_ctr0 += 1; // random probability density
-                                            pf_pdf0 = ( float )( rand()%randmax );
+                                            pf_pdf0 = ( float )( rand_s()%randmax );
                                             pf_pdf_test = pf_pdf0 * pf_pdf_peak_phi[i][j] / (float)randmax;
 
                                             if ( pf_pdf_test <= pf_pdf_phi ) {
@@ -1099,7 +1127,7 @@ void surface ( void ) {
                                         while ( pf_ctr < pf_nsteps_csoil ) {
 
                                             pf_ctr0 += 1;
-                                            pf_csoil00 = ( float )( rand()%randmax );
+                                            pf_csoil00 = ( float )( rand_s()%randmax );
                                             pf_csoil_test = pf_csoil_min + pf_csoil_int * pf_csoil00 / (float)randmax;
 
                                             if ( pdftype_csoil == 0 ) pf_pdf_csoil = 1; // rectangular distribution
@@ -1113,7 +1141,7 @@ void surface ( void ) {
                                             else pf_pdf_csoil = ( 1 / pf_csoil_mean * exp ( -( 1 / pf_csoil_mean ) * pf_csoil_test ));
                                                 // exponential distribution
                                             pf_ctr0 += 1; // random probability density
-                                            pf_pdf0 = ( float )( rand()%randmax );
+                                            pf_pdf0 = ( float )( rand_s()%randmax );
                                             pf_pdf_test = pf_pdf0 * pf_pdf_peak_csoil[i][j] / (float)randmax;
 
                                             if ( pf_pdf_test <= pf_pdf_csoil ) {
@@ -3568,6 +3596,8 @@ int main ( int argc, char *argv[] ) {
 
 
     // Starting ellipsoid-based slope stability calculation
+        fprintf(stderr, "r.slope.stability.main: tile %i: %i ellipsoids, %i per interval\n", xint, NUM_MCSIM, elldens_interval);
+
 
         while ( ctr_mcsim < NUM_MCSIM ) { // loop over all ellipsoids to be tested:
 
