@@ -535,6 +535,25 @@ int rand_s ( void ) { // next random number of the current slip surface, in plac
 
 void surface ( void ) {
 
+    // working variables of one slip surface, local so that stores through pointers cannot change them
+    float param_elev, param_gwdepth;
+    int epds, epd1s, epd2s, epd_nhs[9], epd_nhbs[9], epes, epgas, epe_nhs[9], dgw_nhs[9], ezslips, ezslip_nhs[9], dgws, enh[9], randmax,
+        ell_centerx, ell_centery, xp, xm, yp, ym, ex, ey, epsc, ell_centerxd, ell_centeryd, lyr_crit, xnh[9], ynh[9], q;
+    float ell_a, ell_b, ell_c, ell_max, alpha, beta, zell_0, csoil = 0, phi = 0, xloc1_ell, xloc2_ell, yloc1_ell, yloc2_ell, zloc2_ell,
+        beta_c, dz_dx, dz_dy, beta_xz, beta_yz, beta_m = 0, area, pfail, fos_mean, fos_stdev, pfail0, fos_stdev0, fosdeep = 0, fos_min,
+        fos_deep, dnewmark = 0, d_newmark, dnewmark_stdev, dnewmark_mean, dnewmark_stdev0, pnewmark, pnewmark0, depthfail_min,
+        depthfail_deep, depthfail_crit, amin, bmin, zbmin, xdiff, ydiff, delta_xloc2, qeq_a, qeq_b, qeq_c, weight_sub, u_appr, ell_zb,
+        alpha_c, fit, beta_w, alpha_w, depth_control, ell_zb_rat, f_s, f_sh, f_sv, f_sch, f_smh, f_sc, f_sm, beta_fsc, beta_fsm, n_s, t_s,
+        dz1, dz2, depth_layer, arr_depthr, r_cumcell = 0, t_cumcell = 0, ell_centerx_metric, ell_centery_metric, ell_length, ell_width,
+        ell_area, ell_depth, s2_dxtest, s2_dytest, s2_d, s2_dcum[501], pga, distance, seisforce, newmarkref;
+    int s2_x0, s2_y0, s2_x[501], s2_y[501], s2_ctrl = 0, s2_ctrl2, s2_dprex, s2_dprey, jcrit2, output_add, cumfos_crit, cumsurf;
+    int pf_ctr, pf_ctr0, pf_ctr_phi = 0, pf_ctr_csoil = 0;
+    float pf_pdf0, pf_depth0, pf_pdf_test, pf_phi_test, pf_csoil_test, pf_depth_test, pf_pdf_phi, pf_pdf_csoil, pf_pdf_depth, pf_phi_mean,
+        pf_phi_stdev, pf_phi_min, pf_phi_max, pf_phi_int, pf_csoil_mean, pf_csoil_stdev, pf_csoil_min, pf_csoil_max, pf_csoil_int,
+        pf_phi00, pf_csoil00;
+    int phi_k = -1;
+    double tan_phi;
+
     initstate_r ( surface_seed ( (unsigned int) timer, (unsigned int) ctr_mcsim ), rstate, sizeof(rstate), &rdata ); // one random stream per slip surface
            for ( j=1; j <= jmax+1; j++ ) validity[j] = 1; // initializing validity of layers
 
