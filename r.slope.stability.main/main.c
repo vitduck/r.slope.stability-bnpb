@@ -43,6 +43,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <stdint.h>
+#include <omp.h>
 
 
 // Operational variables
@@ -510,6 +511,19 @@ int k_s2; // counter for allocating s2_data
 struct random_data rdata; // state of the stream of the current slip surface
 char rstate[128];
 
+// Working state of the surface function, one copy per thread
+
+#define SURFACE_THREADPRIVATE i, ipar, j, j2, j3, j4, jmax, k, l, o, x, y, lbtm, lbtm2, lbtm_max, linit, lloc, lglob, pscs, \
+    ctrl_continue, ctr_valid, ctr_mcsim, ELLAMAX, ELLAMIN, ELLBMAX, ELLBMIN, ELLCMAX, ELLCMIN, fact_revised, my_csoil, my_depth, my_phi, \
+    sigma_csoil, sigma_depth, sigma_phi, time_elapsed, time_stepstart, time_stepend, fosmin, fos_critabs, jcrit, depthslipmin, \
+    cumfos_critmax, alpha_crit, beta_crit, ell_area_crit, ell_centerx_crit, ell_depth_crit, ell_length_crit, ell_width_crit, ella_crit, \
+    ellb_crit, ellc_crit, fit_crit, yell0_crit, zb_crit, gnewmark, rdata, rstate, \
+    epd, epe, epga, dgw, ezslip, eparam_soilclass, ldata_trans, dslip_test, area_eff, validity, r_cum, t_cum, fos_surf, \
+    dnewmark_surf, pnewmark_surf, pfaill, fos_meanl, fos_stdevl, dnewmark_meanl, dnewmark_stdevl, pnewmarkl, s2_data, efnh, epsc_nh, \
+    pf_depth, pf_phi, pf_csoil, pf_pdf_peak_phi, pf_pdf_peak_csoil, pgamma, pcsoil, pphi, ptheta, pcsoils, pcsoilmin, pcsoilmax, \
+    pphis, pphimin, pphimax, a_fos_min, a_pfail, a_fos_stdev, a_depthfail_deep, a_fos_deep
+#pragma omp threadprivate ( SURFACE_THREADPRIVATE )
+
 unsigned int surface_seed ( unsigned int tseed, unsigned int isurf ) { // seed of one slip surface from the tile seed and the surface number
 
     unsigned int h = tseed * 0x9E3779B1u ^ isurf;
@@ -528,6 +542,144 @@ int rand_s ( void ) { // next random number of the current slip surface, in plac
 
     random_r ( &rdata, &r );
     return r;
+}
+
+
+int *copy_ivector ( int *gsrc, int gn ) { // copy of an integer vector
+    int *mm;
+    mm = (int*) malloc( sizeof(int) * gn );
+    memcpy( mm, gsrc, sizeof(int) * gn );
+    return mm;
+}
+
+float *copy_fvector ( float *gsrc, int gn ) { // copy of a float vector
+    float *mm;
+    mm = (float*) malloc( sizeof(float) * gn );
+    memcpy( mm, gsrc, sizeof(float) * gn );
+    return mm;
+}
+
+int **copy_imatrix ( int **gsrc, int grows, int gcols ) { // copy of an integer array
+    int **mm;
+    mm = G_alloc_imatrix( grows, gcols );
+    memcpy( mm[0], gsrc[0], sizeof(int) * grows * gcols );
+    return mm;
+}
+
+float **copy_dmatrix ( float **gsrc, int grows, int gcols ) { // copy of a float array
+    float **mm;
+    mm = G_alloc_dmatrix( grows, gcols );
+    memcpy( mm[0], gsrc[0], sizeof(float) * grows * gcols );
+    return mm;
+}
+
+float **copy_fmatrix ( float **gsrc, int grows, int gcols ) { // copy of a float array (GRASS allocation)
+    float **mm;
+    mm = G_alloc_fmatrix( grows, gcols );
+    memcpy( mm[0], gsrc[0], sizeof(float) * grows * gcols );
+    return mm;
+}
+
+void alloc_scratch ( void ) { // working arrays of a thread other than the master: copies of the master's arrays
+
+    int js;
+    int ***epd_m, ***pf_phi_m, ***pf_csoil_m;
+    float ***s2_data_m;
+
+    if ( omp_get_thread_num() == 0 ) return;
+
+    ldata_trans = copy_ivector( ldata_trans, jmax+1 );
+    dslip_test = copy_ivector( dslip_test, jmax+1 );
+    area_eff = copy_ivector( area_eff, jmax+1 );
+    validity = copy_ivector( validity, jmax+1 );
+
+    r_cum = copy_dmatrix( r_cum, jmax+1, pf_ctr_max+1 );
+    t_cum = copy_dmatrix( t_cum, jmax+1, pf_ctr_max+1 );
+    fos_surf = copy_dmatrix( fos_surf, jmax+1, pf_ctr_max+1 );
+    if ( NEWMARK == 1 ) {
+        dnewmark_surf = copy_dmatrix( dnewmark_surf, jmax+1, pf_ctr_max+1 );
+        pnewmark_surf = copy_dmatrix( pnewmark_surf, jmax+1, pf_ctr_max+1 );
+    }
+
+    epd_m = epd;
+    epd = (int***) malloc( sizeof(int**) * (jmax+2) );
+    if ( ELLIPS == 1 && USESEG == 0 ) {
+        epe = copy_imatrix( epe, me, ne );
+        if ( PSEUDOSTATIC == 1 ) epga = copy_imatrix( epga, me, ne );
+        dgw = copy_imatrix( dgw, me, ne );
+        ezslip = copy_imatrix( ezslip, me, ne );
+        eparam_soilclass = copy_imatrix( eparam_soilclass, me, ne );
+        for ( js = 0; js <= jmax+1; js++ ) epd[js] = copy_imatrix( epd_m[js], me, ne );
+    }
+
+    pfaill = copy_fvector( pfaill, jmax+1 );
+    fos_meanl = copy_fvector( fos_meanl, jmax+1 );
+    fos_stdevl = copy_fvector( fos_stdevl, jmax+1 );
+    dnewmark_meanl = copy_fvector( dnewmark_meanl, jmax+1 );
+    dnewmark_stdevl = copy_fvector( dnewmark_stdevl, jmax+1 );
+    pnewmarkl = copy_fvector( pnewmarkl, jmax+1 );
+    s2_data_m = s2_data;
+    s2_data = (float***) malloc( sizeof(float**) * 501 );
+    for ( js = 0; js < 501; js++ ) s2_data[js] = copy_fmatrix( s2_data_m[js], nly+1, 8 );
+    efnh = copy_fvector( efnh, 9 );
+    epsc_nh = copy_ivector( epsc_nh, 9 );
+
+    pf_depth = copy_ivector( pf_depth, pf_nsteps_depth+1 );
+    pf_phi_m = pf_phi;
+    pf_csoil_m = pf_csoil;
+    pf_phi = (int***) malloc( sizeof(int**) * (pf_nsteps_phi+1) );
+    pf_csoil = (int***) malloc( sizeof(int**) * (pf_nsteps_csoil+1) );
+    if ( PF == 1 ) {
+        pf_pdf_peak_phi = copy_dmatrix( pf_pdf_peak_phi, nsoilclass+1, nlayersmax );
+        pf_pdf_peak_csoil = copy_dmatrix( pf_pdf_peak_csoil, nsoilclass+1, nlayersmax );
+        for ( js = 0; js <= pf_nsteps_phi; js++ ) pf_phi[js] = copy_imatrix( pf_phi_m[js], nsoilclass+1, nlayersmax );
+        for ( js = 0; js <= pf_nsteps_csoil; js++ ) pf_csoil[js] = copy_imatrix( pf_csoil_m[js], nsoilclass+1, nlayersmax );
+    }
+
+    pgamma = copy_dmatrix( pgamma, nsoilclass+1, nlayersmax );
+    pcsoil = copy_dmatrix( pcsoil, nsoilclass+1, nlayersmax );
+    pphi = copy_dmatrix( pphi, nsoilclass+1, nlayersmax );
+    ptheta = copy_dmatrix( ptheta, nsoilclass+1, nlayersmax );
+    if ( PF == 1 ) {
+        pcsoils = copy_dmatrix( pcsoils, nsoilclass+1, nlayersmax );
+        pcsoilmin = copy_dmatrix( pcsoilmin, nsoilclass+1, nlayersmax );
+        pcsoilmax = copy_dmatrix( pcsoilmax, nsoilclass+1, nlayersmax );
+        pphis = copy_dmatrix( pphis, nsoilclass+1, nlayersmax );
+        pphimin = copy_dmatrix( pphimin, nsoilclass+1, nlayersmax );
+        pphimax = copy_dmatrix( pphimax, nsoilclass+1, nlayersmax );
+    }
+}
+
+void free_scratch ( void ) { // freeing the working arrays of a thread other than the master
+
+    int js;
+
+    if ( omp_get_thread_num() == 0 ) return;
+
+    free( ldata_trans ); free( dslip_test ); free( area_eff ); free( validity );
+    free( r_cum[0] ); free( r_cum ); free( t_cum[0] ); free( t_cum ); free( fos_surf[0] ); free( fos_surf );
+    if ( NEWMARK == 1 ) { free( dnewmark_surf[0] ); free( dnewmark_surf ); free( pnewmark_surf[0] ); free( pnewmark_surf ); }
+    if ( ELLIPS == 1 && USESEG == 0 ) {
+        free( epe[0] ); free( epe ); free( dgw[0] ); free( dgw ); free( ezslip[0] ); free( ezslip );
+        free( eparam_soilclass[0] ); free( eparam_soilclass );
+        if ( PSEUDOSTATIC == 1 ) { free( epga[0] ); free( epga ); }
+        for ( js = 0; js <= jmax+1; js++ ) { free( epd[js][0] ); free( epd[js] ); }
+    }
+    free( epd );
+    free( pfaill ); free( fos_meanl ); free( fos_stdevl ); free( dnewmark_meanl ); free( dnewmark_stdevl ); free( pnewmarkl );
+    for ( js = 0; js < 501; js++ ) { free( s2_data[js][0] ); free( s2_data[js] ); }
+    free( s2_data ); free( efnh ); free( epsc_nh ); free( pf_depth );
+    if ( PF == 1 ) {
+        free( pf_pdf_peak_phi[0] ); free( pf_pdf_peak_phi ); free( pf_pdf_peak_csoil[0] ); free( pf_pdf_peak_csoil );
+        for ( js = 0; js <= pf_nsteps_phi; js++ ) { free( pf_phi[js][0] ); free( pf_phi[js] ); }
+        for ( js = 0; js <= pf_nsteps_csoil; js++ ) { free( pf_csoil[js][0] ); free( pf_csoil[js] ); }
+    }
+    free( pf_phi ); free( pf_csoil );
+    free( pgamma[0] ); free( pgamma ); free( pcsoil[0] ); free( pcsoil ); free( pphi[0] ); free( pphi ); free( ptheta[0] ); free( ptheta );
+    if ( PF == 1 ) {
+        free( pcsoils[0] ); free( pcsoils ); free( pcsoilmin[0] ); free( pcsoilmin ); free( pcsoilmax[0] ); free( pcsoilmax );
+        free( pphis[0] ); free( pphis ); free( pphimin[0] ); free( pphimin ); free( pphimax[0] ); free( pphimax );
+    }
 }
 
 
@@ -3618,6 +3770,10 @@ int main ( int argc, char *argv[] ) {
         fprintf(stderr, "r.slope.stability.main: tile %i: %i ellipsoids, %i per interval\n", xint, NUM_MCSIM, elldens_interval);
 
 
+        omp_set_dynamic(0); // same number of threads in every parallel region, so each thread keeps its working arrays
+        #pragma omp parallel copyin ( SURFACE_THREADPRIVATE )
+        alloc_scratch(); // working arrays of each thread
+
         while ( ctr_mcsim < NUM_MCSIM ) { // loop over all ellipsoids to be tested:
 
            ctr_mcsim += 1; // updating number of ellipsoids
@@ -3664,6 +3820,9 @@ int main ( int argc, char *argv[] ) {
                 fflush(stdout);
             }
         }
+
+        #pragma omp parallel
+        free_scratch(); // freeing the working arrays of the other threads
 
 
     // Completing summary files and updating terminal output
