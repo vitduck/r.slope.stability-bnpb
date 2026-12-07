@@ -683,6 +683,95 @@ void free_scratch ( void ) { // freeing the working arrays of a thread other tha
 }
 
 
+// Output rasters of the tile and one copy per thread, merged at the end of each interval
+
+int nthreads_tile = 1, nsurf, ctr_first, tile_ctr_valid, tile_lbtm_max;
+float **tile_fos_min, **tile_pfail, **tile_fos_stdev, **tile_depthfail_deep, **tile_fos_deep;
+float ***own_fos_min, ***own_pfail, ***own_fos_stdev, ***own_depthfail_deep, ***own_fos_deep;
+double wtime_start; // wall clock time at the start of the calculation
+
+void alloc_out ( void ) { // output copies of this thread
+
+    int t;
+
+    t = omp_get_thread_num();
+    own_fos_min[t] = G_alloc_dmatrix( m, n );
+    own_pfail[t] = G_alloc_dmatrix( m, n );
+    own_fos_stdev[t] = G_alloc_dmatrix( m, n );
+    own_depthfail_deep[t] = G_alloc_dmatrix( m, n );
+    own_fos_deep[t] = G_alloc_dmatrix( m, n );
+}
+
+void free_out ( void ) { // freeing the output copies of this thread
+
+    int t;
+
+    t = omp_get_thread_num();
+    free( own_fos_min[t][0] ); free( own_fos_min[t] ); free( own_pfail[t][0] ); free( own_pfail[t] );
+    free( own_fos_stdev[t][0] ); free( own_fos_stdev[t] ); free( own_depthfail_deep[t][0] ); free( own_depthfail_deep[t] );
+    free( own_fos_deep[t][0] ); free( own_fos_deep[t] );
+}
+
+void reset_out ( void ) { // output copies and carried values of this thread from the tile, at the start of an interval
+
+    int t;
+
+    t = omp_get_thread_num();
+    memcpy( own_fos_min[t][0], tile_fos_min[0], sizeof(float) * m * n );
+    memcpy( own_pfail[t][0], tile_pfail[0], sizeof(float) * m * n );
+    memcpy( own_fos_stdev[t][0], tile_fos_stdev[0], sizeof(float) * m * n );
+    memcpy( own_depthfail_deep[t][0], tile_depthfail_deep[0], sizeof(float) * m * n );
+    memcpy( own_fos_deep[t][0], tile_fos_deep[0], sizeof(float) * m * n );
+    a_fos_min = own_fos_min[t];
+    a_pfail = own_pfail[t];
+    a_fos_stdev = own_fos_stdev[t];
+    a_depthfail_deep = own_depthfail_deep[t];
+    a_fos_deep = own_fos_deep[t];
+    ctr_valid = 0;
+    lbtm_max = tile_lbtm_max;
+}
+
+void merge_out ( void ) { // merging the output copies of all threads into the tile, in thread order = surface order
+
+    int t, xs, ys;
+
+    #pragma omp critical
+    {
+        tile_ctr_valid += ctr_valid;
+        if ( lbtm_max > tile_lbtm_max ) tile_lbtm_max = lbtm_max;
+    }
+
+    #pragma omp for
+    for ( xs = 0; xs < m; xs++ ) {
+        for ( ys = 0; ys < n; ys++ ) {
+            for ( t = 0; t < nthreads_tile; t++ ) {
+
+                if ( own_pfail[t][xs][ys] > tile_pfail[xs][ys] ) tile_pfail[xs][ys] = own_pfail[t][xs][ys];
+
+                if ( own_fos_min[t][xs][ys] < tile_fos_min[xs][ys] ) { // strict: on equal values the earlier surface stays
+                    tile_fos_min[xs][ys] = own_fos_min[t][xs][ys];
+                    tile_fos_stdev[xs][ys] = own_fos_stdev[t][xs][ys];
+                }
+
+                if ( own_depthfail_deep[t][xs][ys] > tile_depthfail_deep[xs][ys] ) {
+                    tile_depthfail_deep[xs][ys] = own_depthfail_deep[t][xs][ys];
+                    tile_fos_deep[xs][ys] = own_fos_deep[t][xs][ys];
+                }
+            }
+        }
+    }
+}
+
+void out_tile ( void ) { // output arrays of the master back to the tile
+
+    a_fos_min = tile_fos_min;
+    a_pfail = tile_pfail;
+    a_fos_stdev = tile_fos_stdev;
+    a_depthfail_deep = tile_depthfail_deep;
+    a_fos_deep = tile_fos_deep;
+}
+
+
 // One slip surface: the body of the Monte Carlo loop
 
 void surface ( void ) {
@@ -3255,6 +3344,7 @@ int main ( int argc, char *argv[] ) {
 // Opening and preparing summary and change files
 
     time_start = clock(); // start time
+    wtime_start = omp_get_wtime();
 
     if ( SUMMARY == 1 ) { // if mode includes summary:
 
@@ -3767,18 +3857,57 @@ int main ( int argc, char *argv[] ) {
 
 
     // Starting ellipsoid-based slope stability calculation
-        fprintf(stderr, "r.slope.stability.main: tile %i: %i ellipsoids, %i per interval\n", xint, NUM_MCSIM, elldens_interval);
-
-
         omp_set_dynamic(0); // same number of threads in every parallel region, so each thread keeps its working arrays
+        nthreads_tile = omp_get_max_threads();
+        if ( nthreads_tile > 1 && ( PF == 0 || KARR == 0 || KOUT == 0 || USESEG == 1 || SUMMARY == 1 || ADDITIONAL == 1 || NEWMARK == 1 || ELLDENS == 0 ) ) {
+            fprintf(stderr, "r.slope.stability.main: this mode runs with 1 thread\n");
+            nthreads_tile = 1;
+        }
+        omp_set_num_threads( nthreads_tile );
+
+        fprintf(stderr, "r.slope.stability.main: tile %i: %i ellipsoids, %i per interval, %i threads\n", xint, NUM_MCSIM, elldens_interval, nthreads_tile);
+
+        tile_fos_min = a_fos_min; // output rasters of the tile
+        tile_pfail = a_pfail;
+        tile_fos_stdev = a_fos_stdev;
+        tile_depthfail_deep = a_depthfail_deep;
+        tile_fos_deep = a_fos_deep;
+        tile_ctr_valid = ctr_valid;
+        tile_lbtm_max = lbtm_max;
+        own_fos_min = (float***) malloc( sizeof(float**) * nthreads_tile );
+        own_pfail = (float***) malloc( sizeof(float**) * nthreads_tile );
+        own_fos_stdev = (float***) malloc( sizeof(float**) * nthreads_tile );
+        own_depthfail_deep = (float***) malloc( sizeof(float**) * nthreads_tile );
+        own_fos_deep = (float***) malloc( sizeof(float**) * nthreads_tile );
+
         #pragma omp parallel copyin ( SURFACE_THREADPRIVATE )
-        alloc_scratch(); // working arrays of each thread
+        {
+            alloc_scratch(); // working arrays of each thread
+            alloc_out(); // output copies of each thread
+        }
 
-        while ( ctr_mcsim < NUM_MCSIM ) { // loop over all ellipsoids to be tested:
+        while ( ctr_mcsim < NUM_MCSIM ) { // loop over all ellipsoids to be tested, one interval at a time:
 
-           ctr_mcsim += 1; // updating number of ellipsoids
-           surface(); // one slip surface
-            interval_ctr += 1; // updating counter for number of tested ellipsoids since start or latest output
+            nsurf = NUM_MCSIM - ctr_mcsim; // ellipsoids up to the next evolution output
+            if ( ELLDENS > 0 && elldens_interval > interval_ctr && nsurf > elldens_interval - interval_ctr ) nsurf = elldens_interval - interval_ctr;
+            ctr_first = ctr_mcsim;
+
+            #pragma omp parallel
+            {
+                int ks;
+
+                reset_out(); // output copies of this thread from the tile
+                #pragma omp for schedule(static)
+                for ( ks = 1; ks <= nsurf; ks++ ) {
+                    ctr_mcsim = ctr_first + ks; // number of this ellipsoid
+                    surface(); // one slip surface
+                }
+                merge_out(); // output copies into the tile, in surface order
+            }
+            out_tile();
+
+            ctr_mcsim = ctr_first + nsurf; // updating number of ellipsoids
+            interval_ctr += nsurf; // updating counter for number of tested ellipsoids since start or latest output
 
 
         // Updating evolution file, counters and terminal output at an interval of ellipsoid density of 1
@@ -3822,7 +3951,13 @@ int main ( int argc, char *argv[] ) {
         }
 
         #pragma omp parallel
-        free_scratch(); // freeing the working arrays of the other threads
+        {
+            free_scratch(); // freeing the working arrays of the other threads
+            free_out(); // freeing the output copies
+        }
+        free( own_fos_min ); free( own_pfail ); free( own_fos_stdev ); free( own_depthfail_deep ); free( own_fos_deep );
+        ctr_valid = tile_ctr_valid;
+        lbtm_max = tile_lbtm_max;
 
 
     // Completing summary files and updating terminal output
@@ -3856,7 +3991,7 @@ int main ( int argc, char *argv[] ) {
         }
 
         time_end = clock(); // time at end of calculation
-        time_elapsed = ( ( float ) ( time_end - time_start ) ) / CLOCKS_PER_SEC; // time needed for calculation
+        time_elapsed = (float) ( omp_get_wtime() - wtime_start ); // time needed for calculation (wall clock: clock() sums all threads)
 
         if ( PF == 0 ) printf("Computing factor of safety ... completed in %.2f seconds.                                    \n",
             time_elapsed);
