@@ -4,6 +4,10 @@ PGM = r.slope.stability.main
 
 EXTRA_INC = $(PROJINC) $(GDALCFLAGS)
 EXTRA_CFLAGS = -fopenmp
+# icc: threadprivate in thread-local storage for every thread, as with gcc (the default leaves the primary thread on the globals, next to shared ones)
+ifneq (,$(findstring icc,$(CC)))
+EXTRA_CFLAGS += -qopenmp-threadprivate=compat
+endif
 LIBES = $(GISLIB) $(SEGMENTLIB) $(RASTERLIB) $(GMATHLIB) -fopenmp
 DEPENDENCIES = $(GPROJDEP) $(GISDEP) $(GMATHDEP)
 
