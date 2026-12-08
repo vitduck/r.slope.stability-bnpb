@@ -1165,6 +1165,16 @@ void surface ( void ) {
                         for ( j=1; j<lbtm; j++ ) validity[j] = 0; // resetting validity of layer
                     }
 
+                    if ( LAYERS == 0 ) { // ellipsoid bottom of the mask and its edge set to zero depth, so that edge cells do not keep values of earlier ellipsoids
+                        for ( ex = 0; ex <= xp-xm+2; ex++ ) {
+                            for ( ey = 0; ey <= yp-ym+2; ey++ ) {
+                                epds = 0;
+                                if ( USESEG == 1 ) Segment_put(&seg_epd[lbtm+1], &epds, ex, ey);
+                                else epd[lbtm+1][ex][ey] = epds;
+                            }
+                        }
+                    }
+
                     for ( x = xm; x <= xp; x++ ) { // loop over all pixels of ellipsoid mask:
                         for ( y = ym; y <= yp; y++ ) {
 
