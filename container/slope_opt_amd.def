@@ -7,6 +7,7 @@ From: slope_base.sif
 %labels
     Author      Choi, Hyojin (Moasys)
     Version     1.9
+    Target      {{ TARGET }}
 
 %post
     # ------------- #
@@ -42,7 +43,7 @@ EOF
     # -------- #
     # variants #
     # -------- #
-    # first row is the default
+    # TARGET selects one row
     cat > /opt/build/variants.txt << 'EOF'
 aocc/zen3|clang|-O2 -march=znver3 -fveclib=AMDLIBM -fno-math-errno -fPIC|-L/opt/AMD/aocc-compiler-6.0.0/lib -Wl,-Bstatic -lalm -Wl,-Bdynamic
 aocc/zen4|clang|-O2 -march=znver4 -mprefer-vector-width=512 -fveclib=AMDLIBM -fno-math-errno -fPIC|-L/opt/AMD/aocc-compiler-6.0.0/lib -Wl,-Bstatic -lalm -Wl,-Bdynamic
@@ -55,8 +56,15 @@ gcc/zen4|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver4 -mprefer-vect
 gcc/zen5|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver5 -mprefer-vector-width=512 -fPIC|
 EOF
 
+    # target
+    if ! grep -q "^{{ TARGET }}|" /opt/build/variants.txt; then
+        echo "TARGET {{ TARGET }} not in: $(cut -d'|' -f1 /opt/build/variants.txt | tr '\n' ' ')"
+        exit 1
+    fi
+    grep "^{{ TARGET }}|" /opt/build/variants.txt > /opt/build/target.txt
+
     mkdir -p /opt/grass7/addon
-    echo "c4/$(head -n 1 /opt/build/variants.txt | cut -d'|' -f1)" > /opt/grass7/addon/default.txt
+    echo "c4/{{ TARGET }}" > /opt/grass7/addon/default.txt
 
     # ----- #
     # build #
@@ -87,7 +95,7 @@ EOF
 
             mkdir -p $prefix/etc/r.slope.stability.rcode
             cp $src/R_code/*.R $prefix/etc/r.slope.stability.rcode/
-        done < /opt/build/variants.txt
+        done < /opt/build/target.txt
     done < /opt/build/refs.txt
 
 %environment

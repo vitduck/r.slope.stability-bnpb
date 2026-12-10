@@ -7,6 +7,7 @@ From: slope_base.sif
 %labels
     Author      Choi, Hyojin (Moasys)
     Version     1.9
+    Target      {{ TARGET }}
 
 %post
     # environment setup
@@ -36,7 +37,7 @@ EOF
     # -------- #
     # variants #
     # -------- #
-    # first row is the default
+    # TARGET selects one row
     cat > /opt/build/variants.txt << 'EOF'
 icx/avx|icx -static-intel|-O2 -xAVX -fPIC
 icx/avx2|icx -static-intel|-O2 -xCORE-AVX2 -fPIC
@@ -46,8 +47,15 @@ gcc/avx2|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=haswell -fPIC
 gcc/avx512|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=skylake-avx512 -mprefer-vector-width=512 -fPIC
 EOF
 
+    # target
+    if ! grep -q "^{{ TARGET }}|" /opt/build/variants.txt; then
+        echo "TARGET {{ TARGET }} not in: $(cut -d'|' -f1 /opt/build/variants.txt | tr '\n' ' ')"
+        exit 1
+    fi
+    grep "^{{ TARGET }}|" /opt/build/variants.txt > /opt/build/target.txt
+
     mkdir -p /opt/grass7/addon
-    echo "c4/$(head -n 1 /opt/build/variants.txt | cut -d'|' -f1)" > /opt/grass7/addon/default.txt
+    echo "c4/{{ TARGET }}" > /opt/grass7/addon/default.txt
 
     # ----- #
     # build #
@@ -77,7 +85,7 @@ EOF
 
             mkdir -p $prefix/etc/r.slope.stability.rcode
             cp $src/R_code/*.R $prefix/etc/r.slope.stability.rcode/
-        done < /opt/build/variants.txt
+        done < /opt/build/target.txt
     done < /opt/build/refs.txt
 
 %environment
