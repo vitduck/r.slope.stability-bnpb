@@ -127,6 +127,10 @@ ellips=100,20,50,15,4,2,0.5,0.0,3,1,-9999,-9999,-9999,-9999
 | `<prefix>_results/<prefix>_tiffs/` | `pfail`, `fos`, `fos_stdev`, `depth` (GeoTIFF) |
 | `<prefix>_results/<prefix>_maps/`, `_hmaps/`, `_plots/` | maps and plots (PNG) |
 
+`<prefix>_maps/<prefix>_map_pfail.png` from `runs/sample_t5x5/`:
+
+<img src="sample_t5x5_map_pfail.png" alt="pfail map of runs/sample_t5x5" width="100%">
+
 ## Run record
 
 Example, filled from `runs/sample_t5x5/`:
