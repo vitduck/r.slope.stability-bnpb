@@ -44,15 +44,15 @@ EOF
     # -------- #
     # first row is the default
     cat > /opt/build/variants.txt << 'EOF'
-aocc/zen3|clang|-O2 -march=znver3 -fPIC
-aocc/zen4|clang|-O2 -march=znver4 -mprefer-vector-width=512 -fPIC
-aocc/zen5|clang|-O2 -march=znver5 -mprefer-vector-width=512 -fPIC
-icx/zen3|icx -static-intel|-O2 -march=znver3 -fPIC
-icx/zen4|icx -static-intel|-O2 -march=znver4 -qopt-zmm-usage=high -fPIC
-icx/zen5|icx -static-intel|-O2 -march=znver5 -qopt-zmm-usage=high -fPIC
-gcc/zen3|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver3 -fPIC
-gcc/zen4|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver4 -mprefer-vector-width=512 -fPIC
-gcc/zen5|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver5 -mprefer-vector-width=512 -fPIC
+aocc/zen3|clang|-O2 -march=znver3 -fveclib=AMDLIBM -fno-math-errno -fPIC|-L/opt/AMD/aocc-compiler-6.0.0/lib -Wl,-Bstatic -lalm -Wl,-Bdynamic
+aocc/zen4|clang|-O2 -march=znver4 -mprefer-vector-width=512 -fveclib=AMDLIBM -fno-math-errno -fPIC|-L/opt/AMD/aocc-compiler-6.0.0/lib -Wl,-Bstatic -lalm -Wl,-Bdynamic
+aocc/zen5|clang|-O2 -march=znver5 -mprefer-vector-width=512 -fveclib=AMDLIBM -fno-math-errno -fPIC|-L/opt/AMD/aocc-compiler-6.0.0/lib -Wl,-Bstatic -lalm -Wl,-Bdynamic
+icx/zen3|icx -static-intel|-O2 -march=znver3 -fPIC|
+icx/zen4|icx -static-intel|-O2 -march=znver4 -qopt-zmm-usage=high -fPIC|
+icx/zen5|icx -static-intel|-O2 -march=znver5 -qopt-zmm-usage=high -fPIC|
+gcc/zen3|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver3 -fPIC|
+gcc/zen4|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver4 -mprefer-vector-width=512 -fPIC|
+gcc/zen5|/opt/rh/gcc-toolset-14/root/usr/bin/gcc|-O2 -march=znver5 -mprefer-vector-width=512 -fPIC|
 EOF
 
     mkdir -p /opt/grass7/addon
@@ -66,15 +66,16 @@ EOF
         mkdir -p $src
         git -C /opt/build/r.slope.stability-bnpb archive $ref | tar -x -C $src
 
-        while IFS='|' read -r tree cc cflags; do
+        while IFS='|' read -r tree cc cflags libs; do
             prefix=/opt/grass7/addon/$ref/$tree
             mkdir -p $prefix
             echo '{"tree": []}' > $prefix/addons_paths.json
 
             cc_esc=$(echo "$cc" | sed 's/ /\\ /g')
             cflags_esc=$(echo "$cflags" | sed 's/ /\\ /g')
+            libs_esc=$(echo "$libs" | sed 's/ /\\ /g')
 
-            MAKEFLAGS="CC=$cc_esc CFLAGS=$cflags_esc" \
+            MAKEFLAGS="CC=$cc_esc CFLAGS=$cflags_esc EXTRA_LIBS=$libs_esc" \
             grass --tmp-location EPSG:4326 --exec \
             g.extension extension=r.slope.stability \
             url=$src prefix=$prefix < /dev/null
